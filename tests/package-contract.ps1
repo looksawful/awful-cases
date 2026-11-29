@@ -29,7 +29,13 @@ $requiredScriptTokens = @(
     'F72CAD4B98A7B5AA050B35D6DEAA0B0E3949929B2AAFF7D0D69858F1F380B3EF',
     '1.1.37.02a2',
     'C29B8C3A5124850D79FC9E66E2CA79677C377D7F31631AD3022BA159C5D9E3BE',
-    'SHA256SUMS.txt'
+    'SHA256SUMS.txt',
+    '69434cf38b39e399ba73ebca6039304d43e798bb',
+    'e47ddab81e4fbe2868b2a30a9f319deb4b590e12',
+    'THIRD_PARTY_NOTICES.txt',
+    'GPL-2.0.txt',
+    'AutoHotkey-source.zip',
+    'Ahk2Exe-source.zip'
 )
 foreach ($token in $requiredScriptTokens) {
     if ($packageScript -notmatch [regex]::Escape($token)) {

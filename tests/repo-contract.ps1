@@ -149,8 +149,11 @@ if ($source -match 'A_Clipboard\s*:=\s*changedText') {
 if ($source -notmatch 'SendText\s+changedText') {
     Fail 'TransformSelectedText must insert replacement text with SendText'
 }
-if ($source -notmatch 'try\s+A_Clipboard\s*:=\s*savedClipboard\s*\r?\n\s*SendText\s+changedText') {
-    Fail 'the original clipboard must be restored immediately before SendText'
+# The cleanup must run on normal, no-selection and exceptional paths.
+# Insertion may occur only after cleanup, with an explicit target check.
+$transform = [regex]::Match($source, '(?ms)^TransformSelectedText\(mode\)\s*\{\r?\n(.*?)^\}\s*$').Groups[1].Value
+if ($transform -notmatch '(?s)\}\s*finally\s*\{\s*if ownsClipboard\s*\{.*?ClipboardSequence\(\)\s*!=\s*ownedSequence.*?throw Error\(failure\).*?try\s+A_Clipboard\s*:=\s*savedClipboard\s*\r?\n\s*catch\s*\{.*?A_Clipboard\s*:=\s*savedClipboard.*?\}\s*failure\s*:=\s*previousFailure\s*\}\s*\}\s*if shouldInsert\s*\{.*?if !IsTransformTargetActive\(target, focusedControl\).*?throw Error\(failure\).*?SendText\s+changedText') {
+    Fail 'TransformSelectedText must restore the clipboard in finally, propagate restoration failures, and check focus before SendText'
 }
 
 Write-Host 'Repository contracts passed.'

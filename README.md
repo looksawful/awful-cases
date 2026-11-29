@@ -132,7 +132,7 @@ Current portable builds are unsigned and are not installers. Windows may therefo
 
 ## License and rights
 
-Source code is licensed under the MIT License.
+Original script source is licensed under the MIT License. The compiled Windows executable embeds the AutoHotkey runtime under GPL v2 or later; see the portable package's `THIRD_PARTY_NOTICES.txt`, `GPL-2.0.txt` and `source/` for the corresponding source and build materials.
 
 The Awful Cases name, icon, visual identity and branding assets are copyright Ivan Krushinsky and are not licensed for reuse as branding assets.
 

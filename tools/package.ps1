@@ -20,10 +20,12 @@ if ([string]::IsNullOrWhiteSpace($OutputDirectory)) {
 
 $autoHotkeyVersion = '2.0.27'
 $autoHotkeySha256 = 'F72CAD4B98A7B5AA050B35D6DEAA0B0E3949929B2AAFF7D0D69858F1F380B3EF'
+$autoHotkeySourceCommit = '69434cf38b39e399ba73ebca6039304d43e798bb'
 $autoHotkeyUri = "https://github.com/AutoHotkey/AutoHotkey/releases/download/v$autoHotkeyVersion/AutoHotkey_$autoHotkeyVersion.zip"
 
 $ahk2ExeVersion = '1.1.37.02a2'
 $ahk2ExeSha256 = 'C29B8C3A5124850D79FC9E66E2CA79677C377D7F31631AD3022BA159C5D9E3BE'
+$ahk2ExeSourceCommit = 'e47ddab81e4fbe2868b2a30a9f319deb4b590e12'
 $ahk2ExeUri = "https://github.com/AutoHotkey/Ahk2Exe/releases/download/Ahk2Exe$ahk2ExeVersion/Ahk2Exe$ahk2ExeVersion.zip"
 
 function Require-File([string]$Path, [string]$Label) {
@@ -45,6 +47,17 @@ function Download-VerifiedArchive(
         throw "$Label SHA-256 mismatch. Expected $ExpectedSha256, got $actualSha256."
     }
     Write-Host "$Label SHA-256 verified: $actualSha256"
+}
+
+# Export the exact upstream source revision, including its original notices.
+function Export-VerifiedSource([string]$Repository, [string]$Tag, [string]$Commit, [string]$Checkout, [string]$Destination, [string]$Prefix) {
+    & git clone --quiet --depth 1 --single-branch --branch $Tag $Repository $Checkout
+    if ($LASTEXITCODE -ne 0) { throw "Cannot fetch corresponding source: $Tag" }
+    $actualCommit = (& git -C $Checkout rev-parse HEAD).Trim()
+    if ($LASTEXITCODE -ne 0 -or $actualCommit -ne $Commit) { throw "Unexpected corresponding source revision: $Tag" }
+    & git -C $Checkout archive --format=zip "--prefix=$Prefix/" "--output=$Destination" HEAD
+    if ($LASTEXITCODE -ne 0) { throw "Cannot archive corresponding source: $Tag" }
+    Require-File $Destination 'corresponding source archive'
 }
 
 function Wait-ForStableFile(
@@ -169,9 +182,31 @@ try {
         throw 'Ahk2Exe.exe was not found in the verified Ahk2Exe archive.'
     }
 
+    # Snapshot exact application inputs before the compiler adds directives.
+    # Never include the installed user's adjacent INI or ignored files.
+    $projectSnapshot = Join-Path $tempRoot 'project-source'
+    $sourceFiles = @(
+        'VERSION', 'LICENSE', 'README.md', 'CHANGELOG.md',
+        'app/awful-cases.ahk', 'app/awful-cases.ini', 'app/awful-cases.ico',
+        'app/lib/text-transforms.ahk',
+        'tools/package.ps1', 'tools/test.ps1',
+        'tests/repo-contract.ps1', 'tests/package-contract.ps1',
+        'tests/package-output.ps1', 'tests/release-contract.ps1',
+        'tests/lib/assert.ahk', 'tests/hotkey-validation.ahk',
+        'tests/settings-reset.ahk', 'tests/text-core.ahk', 'tests/text-transforms.ahk',
+        'docs/PACKAGING.md', 'docs/TESTING.md', 'docs/RELEASING.md',
+        '.github/workflows/ci.yml', '.github/workflows/release.yml'
+    )
+    foreach ($relative in $sourceFiles) {
+        $inputPath = Join-Path $repoRoot $relative
+        Require-File $inputPath 'application corresponding source'
+        $dest = Join-Path $projectSnapshot $relative
+        New-Item -ItemType Directory -Force -Path (Split-Path $dest) | Out-Null
+        Copy-Item -LiteralPath $inputPath -Destination $dest
+    }
     $buildAppDir = Join-Path $tempRoot 'app'
     New-Item -ItemType Directory -Path $buildAppDir -Force | Out-Null
-    Copy-Item -Path (Join-Path $sourceDir '*') -Destination $buildAppDir -Recurse -Force
+    Copy-Item -Path (Join-Path $projectSnapshot 'app\*') -Destination $buildAppDir -Recurse -Force
     $buildSource = Join-Path $buildAppDir 'awful-cases.ahk'
     $buildIcon = Join-Path $buildAppDir 'awful-cases.ico'
 
@@ -219,6 +254,35 @@ try {
     Copy-Item -LiteralPath $licensePath -Destination (Join-Path $portableRoot 'LICENSE')
     Copy-Item -LiteralPath $versionPath -Destination (Join-Path $portableRoot 'VERSION')
 
+    $sourceBundle = Join-Path $portableRoot 'source'
+    New-Item -ItemType Directory -Path $sourceBundle -Force | Out-Null
+    $runtimeCheckout = Join-Path $tempRoot 'runtime-source'
+    $compilerCheckout = Join-Path $tempRoot 'compiler-source'
+    Export-VerifiedSource 'https://github.com/AutoHotkey/AutoHotkey.git' "v$autoHotkeyVersion" $autoHotkeySourceCommit $runtimeCheckout (Join-Path $sourceBundle 'AutoHotkey-source.zip') "AutoHotkey-$autoHotkeyVersion"
+    Export-VerifiedSource 'https://github.com/AutoHotkey/Ahk2Exe.git' "Ahk2Exe$ahk2ExeVersion" $ahk2ExeSourceCommit $compilerCheckout (Join-Path $sourceBundle 'Ahk2Exe-source.zip') "Ahk2Exe-$ahk2ExeVersion"
+    Copy-Item -LiteralPath (Join-Path $runtimeCheckout 'license.txt') -Destination (Join-Path $portableRoot 'GPL-2.0.txt')
+    Copy-Item -LiteralPath (Join-Path $compilerCheckout 'COPYING') -Destination (Join-Path $sourceBundle 'Ahk2Exe-LICENSE.txt')
+    Copy-Item -LiteralPath $projectSnapshot -Destination (Join-Path $sourceBundle 'awful-cases') -Recurse
+
+    $notices = @"
+Awful Cases: original script source is MIT licensed (LICENSE).
+The compiled executable includes the AutoHotkey interpreter, copyright Chris Mallett and other contributors, under GNU GPL version 2 or later (GPL-2.0.txt).
+Distribution of the combined executable is subject to the applicable GPL terms. The original source remains available under MIT. There is no warranty; see the licenses.
+AutoHotkey v$autoHotkeyVersion source commit: $autoHotkeySourceCommit
+https://github.com/AutoHotkey/AutoHotkey/tree/$autoHotkeySourceCommit
+Complete runtime source and original notices: source/AutoHotkey-source.zip
+
+Ahk2Exe v$ahk2ExeVersion is used to compile the application; its compiler executable is not included in the portable package.
+Compiler source commit: $ahk2ExeSourceCommit
+https://github.com/AutoHotkey/Ahk2Exe/tree/$ahk2ExeSourceCommit
+Compiler source and license: source/Ahk2Exe-source.zip and source/Ahk2Exe-LICENSE.txt
+
+Application source and build scripts: source/awful-cases/
+For the standalone executable, download the corresponding source from the portable ZIP of the same version on the same release page:
+https://github.com/looksawful/awful-cases/releases
+"@
+    [IO.File]::WriteAllText((Join-Path $portableRoot 'THIRD_PARTY_NOTICES.txt'), $notices.Trim() + [Environment]::NewLine, [Text.UTF8Encoding]::new($false))
+
     $releaseReadme = @"
 Awful Cases $version
 
@@ -231,7 +295,8 @@ This build is unsigned and is not an installer. Windows may show SmartScreen or 
 
 Project: https://github.com/looksawful/awful-cases
 Website: https://looksawful.github.io/awful-cases/
-License: MIT (see LICENSE)
+Script source: MIT (LICENSE). Embedded AutoHotkey runtime: GPL v2 or later (GPL-2.0.txt).
+See THIRD_PARTY_NOTICES.txt and source/ for corresponding source and build materials.
 "@
     [IO.File]::WriteAllText(
         (Join-Path $portableRoot 'README.txt'),
@@ -250,7 +315,7 @@ License: MIT (see LICENSE)
 
     $verifyRoot = Join-Path $tempRoot 'verify-zip'
     Expand-Archive -LiteralPath $zipOut -DestinationPath $verifyRoot -Force
-    foreach ($requiredName in @('awful-cases.exe', 'awful-cases.ini', 'LICENSE', 'VERSION', 'README.txt')) {
+    foreach ($requiredName in @('awful-cases.exe', 'awful-cases.ini', 'LICENSE', 'VERSION', 'README.txt', 'THIRD_PARTY_NOTICES.txt', 'GPL-2.0.txt', 'source/AutoHotkey-source.zip', 'source/Ahk2Exe-source.zip', 'source/Ahk2Exe-LICENSE.txt', 'source/awful-cases/app/awful-cases.ahk', 'source/awful-cases/tools/package.ps1')) {
         Require-File (Join-Path $verifyRoot "$portableRootName\$requiredName") "portable ZIP member '$requiredName'"
     }
 

@@ -40,7 +40,7 @@ Write-Host "Test files: $($testFiles.Count)"
 $failedTests = @()
 foreach ($testFile in $testFiles) {
     Write-Host "`n==> $($testFile.Name)"
-    $process = Start-Process -FilePath $AutoHotkeyPath -ArgumentList @('/ErrorStdOut', $testFile.FullName) -Wait -PassThru -NoNewWindow
+    $process = Start-Process -FilePath $AutoHotkeyPath -ArgumentList @('/ErrorStdOut', ('"' + $testFile.FullName + '"')) -Wait -PassThru -NoNewWindow
     if ($process.ExitCode -ne 0) {
         $failedTests += "$($testFile.Name) (exit $($process.ExitCode))"
     }

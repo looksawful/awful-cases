@@ -24,7 +24,7 @@ global ConfigPath
 if FileExist(ConfigPath) {
 return
 }
-FileAppend(GetDefaultConfig(), ConfigPath, "UTF-8")
+FileAppend(GetDefaultConfig(), ConfigPath, "UTF-8-RAW")
 }
 
 GetDefaultConfig() {
@@ -285,12 +285,13 @@ saveBtn.OnEvent("Click", (*) => SaveSettingsGui(g, hotkeyControls, featureContro
 resetBtn.OnEvent("Click", (*) => ResetSettingsInPlace(hotkeyControls, featureControls, langDdl, keyChoices))
 aboutBtn.OnEvent("Click", (*) => ShowAbout())
 closeBtn.OnEvent("Click", (*) => g.Destroy())
+g.OnEvent("Escape", (*) => g.Destroy())
 g.Show("AutoSize")
 }
 
 AddUiActionButton(g, options, label) {
 g.SetFont("s13 cFFFFFF Bold", "Segoe UI")
-return g.AddText(options . " 0x200", label)
+return g.AddButton(options, label)
 }
 
 SaveSettingsGui(g, hotkeyControls, featureControls, langDdl) {
@@ -412,7 +413,7 @@ return true
 ResetToDefaults() {
 global ConfigPath
 try FileDelete(ConfigPath)
-FileAppend(GetDefaultConfig(), ConfigPath, "UTF-8")
+FileAppend(GetDefaultConfig(), ConfigPath, "UTF-8-RAW")
 ShowToast("Defaults restored")
 Sleep 300
 Reload()
@@ -437,43 +438,199 @@ langDdl.Choose(2)
 ShowToast("Defaults staged; save to apply")
 }
 
+ClipboardSequence() {
+    return DllCall("GetClipboardSequenceNumber", "UInt")
+}
+
+ClipboardOwnerPid() {
+    owner := DllCall("GetClipboardOwner", "Ptr")
+    pid := 0
+    if owner
+        DllCall("GetWindowThreadProcessId", "Ptr", owner, "UInt*", &pid, "UInt")
+    return pid
+}
+
+CaptureClipboardSnapshot(&sequence) {
+    before := ClipboardSequence()
+    snapshot := ClipboardAll()
+    sequence := ClipboardSequence()
+    if before != sequence
+        throw Error("Clipboard changed during snapshot")
+
+    formats := Map()
+    offset := 0
+    while offset + 4 <= snapshot.Size {
+        id := NumGet(snapshot, offset, "UInt")
+        if !id
+            break
+        if offset + 8 > snapshot.Size
+            throw Error("Incomplete clipboard snapshot")
+        formats[id] := true
+        offset += 8 + NumGet(snapshot, offset + 4, "UInt")
+    }
+    ; OpenClipboard has no built-in wait; allow brief read-lock contention.
+    deadline := A_TickCount + 500
+    while !DllCall("OpenClipboard", "Ptr", 0) {
+        if ClipboardSequence() != sequence || A_TickCount >= deadline
+            throw Error("Clipboard is busy or changed")
+        Sleep 10
+    }
+    try {
+        if ClipboardSequence() != sequence
+            throw Error("Clipboard changed during snapshot")
+        id := 0
+        loop {
+            id := DllCall("EnumClipboardFormats", "UInt", id, "UInt")
+            if !id
+                break
+            ; Windows supplies alternate standard text and bitmap representations.
+            ; Reject omitted custom formats instead of clearing a partial snapshot.
+            textAlias := (id = 1 || id = 7) && formats.Has(13) && formats.Has(16)
+            bitmapAlias := ((id = 2 || id = 17) && formats.Has(8))
+                || ((id = 2 || id = 8) && formats.Has(17))
+            if !formats.Has(id) && !textAlias && !bitmapAlias
+                throw Error("Clipboard snapshot omits a format")
+        }
+    } finally DllCall("CloseClipboard")
+    return snapshot
+}
+
+IsTransformTargetActive(target, focusedControl) {
+    if !WinActive("ahk_id " target)
+        return false
+    if !focusedControl
+        return true
+    try return ControlGetFocus("ahk_id " target) = focusedControl
+    catch
+        return false
+}
+
 TransformSelectedText(mode) {
-savedClipboard := ClipboardAll()
-A_Clipboard := ""
-Send "^c"
-if !ClipWait(1) {
-try A_Clipboard := savedClipboard
-ShowToast("No selected text")
-return
-}
-originalText := A_Clipboard
-switch mode {
-case "upper":
-changedText := StrUpper(originalText)
-message := "Uppercase"
-case "lower":
-changedText := StrLower(originalText)
-message := "Lowercase"
-case "toggle":
-changedText := ToggleCase(originalText)
-message := "Case toggled"
-case "title":
-changedText := TitleCase(originalText)
-message := "Title case"
-case "lint":
-changedText := LintText(originalText, GetRuntimeFeatureState())
-message := "Text linted"
-case "sentence":
-changedText := SentenceAwareParagraphTypography(originalText)
-message := "Sentence typography applied"
-default:
-try A_Clipboard := savedClipboard
-ShowToast("Unknown action")
-return
-}
-try A_Clipboard := savedClipboard
-SendText changedText
-ShowToast(message)
+    static busy := false
+    previousCritical := Critical("On")
+    if busy {
+        Critical(previousCritical)
+        return
+    }
+    busy := true
+    Critical(previousCritical)
+
+    failure := "Cannot safely save clipboard"
+    try {
+        target := WinExist("A")
+        if !target
+            return
+        targetPid := WinGetPID("ahk_id " target)
+        focusedControl := 0
+        try focusedControl := ControlGetFocus("ahk_id " target)
+        ; The hotkey thread can start before Ctrl/Alt/Shift key-up is processed.
+        ; Do not send a new copy chord while the invoking chord is still held.
+        failure := "Release hotkey modifiers"
+        for modifier in ["Ctrl", "Alt", "Shift"] {
+            if !KeyWait(modifier, "L T0.5")
+                throw Error(failure)
+        }
+        if GetKeyState("Ctrl") || GetKeyState("Alt") || GetKeyState("Shift")
+            throw Error(failure)
+        failure := "Selection window changed"
+        if !IsTransformTargetActive(target, focusedControl)
+            throw Error(failure)
+        failure := "Cannot safely save clipboard"
+        savedClipboard := CaptureClipboardSnapshot(&savedSequence)
+        if ClipboardSequence() != savedSequence
+            throw Error("Clipboard changed before copy")
+        failure := "Selection window changed"
+        if !IsTransformTargetActive(target, focusedControl)
+            throw Error(failure)
+
+        ownsClipboard := false
+        shouldInsert := false
+        message := "No selected text"
+        changedText := ""
+        try {
+            failure := "Cannot copy selection"
+            A_Clipboard := ""
+            ownsClipboard := true
+            ownedSequence := ClipboardSequence()
+            if !IsTransformTargetActive(target, focusedControl)
+                throw Error("Selection window changed")
+            Send "^c"
+            if ClipWait(1, 1) {
+                copySequence := ClipboardSequence()
+                if ClipboardOwnerPid() != targetPid || ClipboardSequence() != copySequence {
+                    failure := "Clipboard changed; newer content kept"
+                    throw Error(failure)
+                }
+                ownedSequence := copySequence
+                failure := "Selection window changed"
+                if !IsTransformTargetActive(target, focusedControl)
+                    throw Error(failure)
+                ; A file drop is not a text selection.
+                if DllCall("IsClipboardFormatAvailable", "UInt", 13, "Int") && !DllCall("IsClipboardFormatAvailable", "UInt", 15, "Int") {
+                    originalText := A_Clipboard
+                    if ClipboardSequence() != ownedSequence {
+                        failure := "Clipboard changed; newer content kept"
+                        throw Error(failure)
+                    }
+                    if originalText != "" {
+                        failure := "Text transformation failed"
+                        shouldInsert := true
+                        switch mode {
+                        case "upper":
+                            changedText := StrUpper(originalText)
+                            message := "Uppercase"
+                        case "lower":
+                            changedText := StrLower(originalText)
+                            message := "Lowercase"
+                        case "toggle":
+                            changedText := ToggleCase(originalText)
+                            message := "Case toggled"
+                        case "title":
+                            changedText := TitleCase(originalText)
+                            message := "Title case"
+                        case "lint":
+                            changedText := LintText(originalText, GetRuntimeFeatureState())
+                            message := "Text linted"
+                        case "sentence":
+                            changedText := SentenceAwareParagraphTypography(originalText)
+                            message := "Sentence typography applied"
+                        default:
+                            shouldInsert := false
+                            message := "Unknown action"
+                        }
+                    }
+                }
+            }
+        } finally {
+            if ownsClipboard {
+                if ClipboardSequence() != ownedSequence {
+                    failure := "Clipboard changed; newer content kept"
+                    throw Error(failure)
+                }
+                previousFailure := failure
+                failure := "Clipboard restore failed"
+                ; A_Clipboard already has a bounded clipboard-open timeout.
+                try A_Clipboard := savedClipboard
+                catch {
+                    if ClipboardSequence() != ownedSequence
+                        throw Error(failure)
+                    A_Clipboard := savedClipboard
+                }
+                failure := previousFailure
+            }
+        }
+
+        if shouldInsert {
+            failure := "Selection window changed"
+            if !IsTransformTargetActive(target, focusedControl)
+                throw Error(failure)
+            failure := "Cannot insert transformed text"
+            SendText changedText
+        }
+        ShowToast(message)
+    } catch {
+        ShowToast(failure)
+    } finally busy := false
 }
 
 OpenConfig() {
@@ -486,7 +643,7 @@ ShowToast("Cannot open config")
 
 ShowAbout() {
 global AppName, AppVersion
-text := AppName "`nVersion " AppVersion "`n`nText case and typography utility for Windows.`n`nAuthor: Ivan Krushinsky / looksawful`nLicense: MIT`nWebsite: looksawful.ru"
+text := AppName "`nVersion " AppVersion "`n`nText case and typography utility for Windows.`n`nAuthor: Ivan Krushinsky / looksawful`nScript source: MIT`nEmbedded AutoHotkey: GPL v2 or later`nNotices and corresponding source: same-version portable ZIP`nhttps://github.com/looksawful/awful-cases/releases`nWebsite: looksawful.ru"
 MsgBox(text, AppName, "Iconi")
 }
 

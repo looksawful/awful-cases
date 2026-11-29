@@ -64,6 +64,11 @@ The portable ZIP contains one top-level directory named `awful-cases-v0.1.0-wind
 - `LICENSE`
 - `VERSION`
 - `README.txt`
+- `THIRD_PARTY_NOTICES.txt` and `GPL-2.0.txt`
+- `source/AutoHotkey-source.zip` and `source/Ahk2Exe-source.zip`, with exact pinned upstream revisions and original notices
+- `source/awful-cases/`, containing corresponding script source and build inputs
+
+The build additionally requires Git to export the pinned upstream source commits. The combined executable contains the GPL-licensed AutoHotkey runtime; the project's original script source remains MIT. The standalone EXE must be distributed alongside the same-version ZIP containing corresponding source. This is a technical compliance measure, not a substitute for assessing all distribution rights.
 
 The INI ships beside the executable so the package has explicit starting defaults. If it is deleted later, the application still recreates its default config on the next start.
 

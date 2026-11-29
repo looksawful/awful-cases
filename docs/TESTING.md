@@ -26,6 +26,14 @@ GitHub Actions runs the same repository contracts and AutoHotkey suite with pinn
 
 ## Windows desktop smoke test
 
+For the isolated native clipboard regression (#39), run on an idle interactive Windows desktop with AutoHotkey v2:
+
+```powershell
+& "C:\path\to\AutoHotkey64.exe" /ErrorStdOut ".\tests\manual\clipboard-smoke.ahk"
+```
+
+This opt-in test invokes the real source transform against a scratch edit control, including an injected configuration read exception. It uses synthetic clipboard fixtures, restores the previous clipboard when safe, and stops on physical input, focus loss or an incomplete snapshot. Exit 3 means skipped, not passed. It does not replace the packaged EXE cross-application smoke gate.
+
 Run this matrix after changes to `TransformSelectedText()`, hotkeys, clipboard handling, `SendText`, selection capture, or before a release.
 
 Use a short sample such as:
