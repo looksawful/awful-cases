@@ -1,16 +1,22 @@
 #!/bin/sh
 # Default: no global shortcut registration.
 # --hotkeys: include native registration tests; run in an isolated session.
+# --ax-live: open a temporary synthetic editor; requires an active desktop.
 # --probe-shared: run the known unresolved Carbon conflict diagnostic (see #49).
 set -eu
 case "${1-}" in
-    ""|--hotkeys|--probe-shared) ;;
-    *) echo "Usage: sh tools/test-macos.sh [--hotkeys|--probe-shared]" >&2; exit 2 ;;
+    ""|--hotkeys|--probe-shared|--ax-live) ;;
+    *) echo "Usage: sh tools/test-macos.sh [--hotkeys|--probe-shared|--ax-live]" >&2; exit 2 ;;
 esac
 test "$#" -le 1
 cd "$(dirname "$0")/.."
 out=test-results/macos
 mkdir -p "$out"
+if [ "${1-}" = "--ax-live" ]; then
+    swiftc -warnings-as-errors macos/CaseTransform.swift macos/Selection.swift macos/AXSelection.swift macos/tests/ax/main.swift -o "$out/ax-tests"
+    "$out/ax-tests"
+    exit
+fi
 if [ "${1-}" = "--probe-shared" ]; then
     swiftc -warnings-as-errors macos/CaseTransform.swift macos/Hotkeys.swift macos/tests/hotkeys/main.swift -o "$out/hotkey-tests"
     "$out/hotkey-tests" --probe-shared
