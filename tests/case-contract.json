@@ -1,0 +1,237 @@
+{
+  "schema_version": 1,
+  "source": "AHK main@52cffec3fc2049ccc1796b08d270ddefd064ef5b: app/lib/text-transforms.ahk, app/awful-cases.ahk, tests/text-core.ahk, tests/text-transforms.ahk",
+  "contract": {
+    "upper": "Uppercase the complete selected string.",
+    "lower": "Lowercase the complete selected string.",
+    "title": "Uppercase the first letter of each consecutive run of Unicode letters, lowercase subsequent letters. Every non-letter resets the run (including hyphens, apostrophes, digits and combining marks); no preposition exceptions. No normalization.",
+    "toggle": "Per Unicode scalar: if equal to uppercase and different from lowercase, output lowercase; else if equal to lowercase and different from uppercase, output uppercase; else preserve. Compare exact scalar sequences. Preserve uncased characters.",
+    "locale": "Use nonlocalized native casing for the macOS implementation. Platform-specific full versus simple mappings may differ; do not claim AHK parity for unresolved Unicode probes. Resolve with real Windows evidence before final cross-platform acceptance.",
+    "safety": "Pure string conversion only; do not modify selection, clipboard, formatting or OS settings in the core. Compare exact UTF-8 bytes, not canonical Unicode equivalence."
+  },
+  "cases": [
+    {
+      "id": "empty",
+      "input": "",
+      "expected": {
+        "upper": "",
+        "lower": "",
+        "title": "",
+        "toggle": ""
+      }
+    },
+    {
+      "id": "existing-toggle",
+      "input": "AbC 123",
+      "expected": {
+        "upper": "ABC 123",
+        "lower": "abc 123",
+        "title": "Abc 123",
+        "toggle": "aBc 123"
+      }
+    },
+    {
+      "id": "existing-cyrillic",
+      "input": "ПрИвЕт",
+      "expected": {
+        "upper": "ПРИВЕТ",
+        "lower": "привет",
+        "title": "Привет",
+        "toggle": "пРиВеТ"
+      }
+    },
+    {
+      "id": "existing-title",
+      "input": "hello world",
+      "expected": {
+        "upper": "HELLO WORLD",
+        "lower": "hello world",
+        "title": "Hello World",
+        "toggle": "HELLO WORLD"
+      }
+    },
+    {
+      "id": "existing-core",
+      "input": "AbC",
+      "expected": {
+        "upper": "ABC",
+        "lower": "abc",
+        "title": "Abc",
+        "toggle": "aBc"
+      }
+    },
+    {
+      "id": "hyphens-and-prepositions",
+      "input": "привет-мир и новый день",
+      "expected": {
+        "upper": "ПРИВЕТ-МИР И НОВЫЙ ДЕНЬ",
+        "lower": "привет-мир и новый день",
+        "title": "Привет-Мир И Новый День",
+        "toggle": "ПРИВЕТ-МИР И НОВЫЙ ДЕНЬ"
+      }
+    },
+    {
+      "id": "mixed-hyphen",
+      "input": "aBc-DeF",
+      "expected": {
+        "upper": "ABC-DEF",
+        "lower": "abc-def",
+        "title": "Abc-Def",
+        "toggle": "AbC-dEf"
+      }
+    },
+    {
+      "id": "apostrophe",
+      "input": "o'NEIL",
+      "expected": {
+        "upper": "O'NEIL",
+        "lower": "o'neil",
+        "title": "O'Neil",
+        "toggle": "O'neil"
+      }
+    },
+    {
+      "id": "digits-separate-words",
+      "input": "v2r2D",
+      "expected": {
+        "upper": "V2R2D",
+        "lower": "v2r2d",
+        "title": "V2R2D",
+        "toggle": "V2R2d"
+      }
+    },
+    {
+      "id": "whitespace-and-newlines",
+      "input": "\t aB\r\nвГ  ",
+      "expected": {
+        "upper": "\t AB\r\nВГ  ",
+        "lower": "\t ab\r\nвг  ",
+        "title": "\t Ab\r\nВг  ",
+        "toggle": "\t Ab\r\nВг  "
+      }
+    },
+    {
+      "id": "uncased",
+      "input": "123?! ✓ 😀 漢字",
+      "expected": {
+        "upper": "123?! ✓ 😀 漢字",
+        "lower": "123?! ✓ 😀 漢字",
+        "title": "123?! ✓ 😀 漢字",
+        "toggle": "123?! ✓ 😀 漢字"
+      }
+    },
+    {
+      "id": "precomposed-accent",
+      "input": "éCOLE",
+      "expected": {
+        "upper": "ÉCOLE",
+        "lower": "école",
+        "title": "École",
+        "toggle": "École"
+      }
+    },
+    {
+      "id": "combining-mark-boundary",
+      "input": "éCLAIR",
+      "expected": {
+        "upper": "ÉCLAIR",
+        "lower": "éclair",
+        "title": "ÉClair",
+        "toggle": "Éclair"
+      }
+    },
+    {
+      "id": "emoji-separator",
+      "input": "abc😀ДЕФ",
+      "expected": {
+        "upper": "ABC😀ДЕФ",
+        "lower": "abc😀деф",
+        "title": "Abc😀Деф",
+        "toggle": "ABC😀деф"
+      }
+    },
+    {
+      "id": "greek-simple",
+      "input": "αΒγ",
+      "expected": {
+        "upper": "ΑΒΓ",
+        "lower": "αβγ",
+        "title": "Αβγ",
+        "toggle": "ΑβΓ"
+      }
+    },
+    {
+      "id": "nonbreaking-space",
+      "input": "a Б",
+      "expected": {
+        "upper": "A Б",
+        "lower": "a б",
+        "title": "A Б",
+        "toggle": "A б"
+      }
+    },
+    {
+      "id": "cyrillic-yo",
+      "input": "ёЖ",
+      "expected": {
+        "upper": "ЁЖ",
+        "lower": "ёж",
+        "title": "Ёж",
+        "toggle": "Ёж"
+      }
+    },
+    {
+      "id": "ipa-uncased-mark",
+      "input": "aʰb",
+      "expected": {
+        "upper": "AʰB",
+        "lower": "aʰb",
+        "title": "Aʰb",
+        "toggle": "AʰB"
+      }
+    }
+  ],
+  "unicode_probes": [
+    {
+      "input": "Straße",
+      "reason": "sharp s, expanding mapping",
+      "macos_observed": {
+        "upper": "STRASSE",
+        "lower": "straße"
+      }
+    },
+    {
+      "input": "İIıi",
+      "reason": "dotted/dotless I and length-changing mappings",
+      "macos_observed": {
+        "upper": "İIII",
+        "lower": "i̇iıi"
+      }
+    },
+    {
+      "input": "ΟΣ",
+      "reason": "contextual Greek sigma",
+      "macos_observed": {
+        "upper": "ΟΣ",
+        "lower": "οσ"
+      }
+    },
+    {
+      "input": "ǅ",
+      "reason": "titlecase character distinct from upper/lower",
+      "macos_observed": {
+        "upper": "Ǆ",
+        "lower": "ǆ"
+      }
+    },
+    {
+      "input": "𐐀𐐨",
+      "reason": "supplementary-plane letter; legacy UTF-16 behavior may differ",
+      "macos_observed": {
+        "upper": "𐐀𐐀",
+        "lower": "𐐨𐐨"
+      }
+    }
+  ],
+  "evidence": "Four exact expectations are transcribed from existing AHK assertions (not rerun on macOS). Other expectations are proposed source-derived contract examples. macOS probe upper/lower outputs observed with Swift 6.1.2. The Unicode probes are not acceptance fixtures until behavior is resolved on Windows."
+}
