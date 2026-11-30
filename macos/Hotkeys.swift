@@ -42,8 +42,11 @@ final class GlobalHotkeys {
         for (index, binding) in Self.bindings.enumerated() {
             var ref: EventHotKeyRef?
             let id = EventHotKeyID(signature: Self.signature, id: UInt32(index + 1))
+            // Exclusive registration rejects exclusive owners, but macOS may
+            // suppress an existing shared registration. Do not enable in the
+            // user app until that policy is resolved (issue #49).
             lastError = RegisterEventHotKey(binding.0, UInt32(cmdKey | optionKey | shiftKey),
-                                            id, target, 0, &ref)
+                                            id, target, UInt32(kEventHotKeyExclusive), &ref)
             guard lastError == noErr, let ref else { stop(); return false }
             refs.append(ref)
         }
