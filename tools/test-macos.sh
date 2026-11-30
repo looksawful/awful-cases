@@ -1,0 +1,28 @@
+#!/bin/sh
+# Default: no global shortcut registration.
+# --hotkeys: include native registration tests; run in an isolated session.
+# --probe-shared: run the known unresolved Carbon conflict diagnostic (see #49).
+set -eu
+case "${1-}" in
+    ""|--hotkeys|--probe-shared) ;;
+    *) echo "Usage: sh tools/test-macos.sh [--hotkeys|--probe-shared]" >&2; exit 2 ;;
+esac
+test "$#" -le 1
+cd "$(dirname "$0")/.."
+out=test-results/macos
+mkdir -p "$out"
+if [ "${1-}" = "--probe-shared" ]; then
+    swiftc -warnings-as-errors macos/CaseTransform.swift macos/Hotkeys.swift macos/tests/hotkeys/main.swift -o "$out/hotkey-tests"
+    "$out/hotkey-tests" --probe-shared
+    exit
+fi
+swiftc -warnings-as-errors macos/CaseTransform.swift macos/tests/main.swift -o "$out/case-tests"
+"$out/case-tests" tests/case-contract.json
+swiftc -warnings-as-errors macos/CaseTransform.swift macos/Selection.swift macos/AXSelection.swift macos/tests/selection/main.swift -o "$out/selection-tests"
+"$out/selection-tests"
+if [ "${1-}" = "--hotkeys" ]; then
+    swiftc -warnings-as-errors macos/CaseTransform.swift macos/Hotkeys.swift macos/tests/hotkeys/main.swift -o "$out/hotkey-tests"
+    "$out/hotkey-tests"
+else
+    echo "Global hotkey tests skipped; use --hotkeys in an isolated session."
+fi
