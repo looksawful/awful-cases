@@ -38,6 +38,7 @@ func fixtureAttribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
 }
 
 func run() throws -> Int32 {
+    let capabilityOnly = CommandLine.arguments.contains("--capability")
     guard AXIsProcessTrusted() else {
         print("BLOCKED: compiled test process lacks Accessibility permission")
         return 2
@@ -69,7 +70,7 @@ func run() throws -> Int32 {
             focusedSeen = true
             if (fixtureAttribute(element, kAXIdentifierAttribute) as? String) == fixtureID {
                 identifierSeen = true
-                if NSWorkspace.shared.frontmostApplication?.processIdentifier == pid {
+                if capabilityOnly || NSWorkspace.shared.frontmostApplication?.processIdentifier == pid {
                     field = element
                     break
                 }
@@ -87,6 +88,34 @@ func run() throws -> Int32 {
     let status = AXUIElementIsAttributeSettable(field, kAXSelectedTextAttribute as CFString, &settable)
     print("AXSelectedText settable: \(status.rawValue) / \(settable.boolValue)")
     let started = Date()
+    if capabilityOnly {
+        // Diagnostic only: this child is our own disposable plain-text editor.
+        // Never bypass applyAXCase's foreground guard in production.
+        var owner: pid_t = -1
+        guard child.isRunning, AXUIElementGetPid(field, &owner) == .success,
+              owner == pid, (fixtureAttribute(field, kAXIdentifierAttribute) as? String) == fixtureID,
+              status == .success, settable.boolValue else {
+            print("BLOCKED: synthetic AX field identity or write capability not established")
+            return 2
+        }
+        if NSWorkspace.shared.frontmostApplication?.processIdentifier != pid {
+            guard applyAXCase(.upper, inVerifiedPlainField: field, pid: pid) == .contextChanged,
+                  (fixtureAttribute(field, kAXValueAttribute) as? String) == input else {
+                print("FAIL: production focus guard")
+                return 1
+            }
+            print("PASS: production adapter refuses background edit")
+        }
+        let write = AXUIElementSetAttributeValue(field, kAXSelectedTextAttribute as CFString,
+                                                 transformCase("ПрИвЕт", .upper) as CFString)
+        let actual = fixtureAttribute(field, kAXValueAttribute) as? String
+        guard write == .success, actual == expected else {
+            print("FAIL: fixture-only AX write: \(write.rawValue)")
+            return 1
+        }
+        print("PASS: fixture-only cross-process AX write; elapsed ms: \(Int(Date().timeIntervalSince(started) * 1000))")
+        return 0
+    }
     let result = applyAXCase(.upper, inVerifiedPlainField: field, pid: pid)
     let actual = fixtureAttribute(field, kAXValueAttribute) as? String
     print("AX outcome: \(result); elapsed ms: \(Int(Date().timeIntervalSince(started) * 1000))")

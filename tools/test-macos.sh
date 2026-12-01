@@ -1,20 +1,25 @@
 #!/bin/sh
 # Default: no global shortcut registration.
 # --hotkeys: include native registration tests; run in an isolated session.
+# --ax-capability: test raw AX writing only in our own disposable editor.
 # --ax-live: open a temporary synthetic editor; requires an active desktop.
 # --probe-shared: run the known unresolved Carbon conflict diagnostic (see #49).
 set -eu
 case "${1-}" in
-    ""|--hotkeys|--probe-shared|--ax-live) ;;
-    *) echo "Usage: sh tools/test-macos.sh [--hotkeys|--probe-shared|--ax-live]" >&2; exit 2 ;;
+    ""|--hotkeys|--probe-shared|--ax-live|--ax-capability) ;;
+    *) echo "Usage: sh tools/test-macos.sh [--hotkeys|--probe-shared|--ax-live|--ax-capability]" >&2; exit 2 ;;
 esac
 test "$#" -le 1
 cd "$(dirname "$0")/.."
 out=test-results/macos
 mkdir -p "$out"
-if [ "${1-}" = "--ax-live" ]; then
+if [ "${1-}" = "--ax-live" ] || [ "${1-}" = "--ax-capability" ]; then
     swiftc -warnings-as-errors macos/CaseTransform.swift macos/Selection.swift macos/AXSelection.swift macos/tests/ax/main.swift -o "$out/ax-tests"
-    "$out/ax-tests"
+    if [ "$1" = "--ax-capability" ]; then
+        "$out/ax-tests" --capability
+    else
+        "$out/ax-tests"
+    fi
     exit
 fi
 if [ "${1-}" = "--probe-shared" ]; then
