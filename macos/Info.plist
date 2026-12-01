@@ -1,0 +1,119 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleExecutable</key>
+	<string>AwfulCases</string>
+	<key>CFBundleIdentifier</key>
+	<string>ru.looksawful.awfulcases</string>
+	<key>CFBundleName</key>
+	<string>Awful Cases</string>
+	<key>CFBundleDisplayName</key>
+	<string>Awful Cases</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.1.0</string>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
+	<key>LSUIElement</key>
+	<true/>
+	<key>NSServices</key>
+	<array>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>default</key>
+				<string>Awful Cases: Upper</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>convertCase</string>
+			<key>NSPortName</key>
+			<string>Awful Cases</string>
+			<key>NSUserData</key>
+			<string>upper</string>
+			<key>NSSendTypes</key>
+			<array>
+				<string>public.rtf</string>
+			</array>
+			<key>NSReturnTypes</key>
+			<array>
+				<string>public.rtf</string>
+			</array>
+			<key>NSRequiredContext</key>
+			<dict/>
+		</dict>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>default</key>
+				<string>Awful Cases: Lower</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>convertCase</string>
+			<key>NSPortName</key>
+			<string>Awful Cases</string>
+			<key>NSUserData</key>
+			<string>lower</string>
+			<key>NSSendTypes</key>
+			<array>
+				<string>public.rtf</string>
+			</array>
+			<key>NSReturnTypes</key>
+			<array>
+				<string>public.rtf</string>
+			</array>
+			<key>NSRequiredContext</key>
+			<dict/>
+		</dict>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>default</key>
+				<string>Awful Cases: Title Case</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>convertCase</string>
+			<key>NSPortName</key>
+			<string>Awful Cases</string>
+			<key>NSUserData</key>
+			<string>title</string>
+			<key>NSSendTypes</key>
+			<array>
+				<string>public.rtf</string>
+			</array>
+			<key>NSReturnTypes</key>
+			<array>
+				<string>public.rtf</string>
+			</array>
+			<key>NSRequiredContext</key>
+			<dict/>
+		</dict>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>default</key>
+				<string>Awful Cases: Toggle Case</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>convertCase</string>
+			<key>NSPortName</key>
+			<string>Awful Cases</string>
+			<key>NSUserData</key>
+			<string>toggle</string>
+			<key>NSSendTypes</key>
+			<array>
+				<string>public.rtf</string>
+			</array>
+			<key>NSReturnTypes</key>
+			<array>
+				<string>public.rtf</string>
+			</array>
+			<key>NSRequiredContext</key>
+			<dict/>
+		</dict>
+	</array>
+</dict>
+</plist>
