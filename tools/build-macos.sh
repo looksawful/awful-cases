@@ -5,7 +5,7 @@ app="dist/macos/Awful Cases.app"
 mkdir -p "$app/Contents/MacOS"
 cp macos/Info.plist "$app/Contents/Info.plist"
 plutil -lint "$app/Contents/Info.plist"
-swiftc -target "$(uname -m)-apple-macosx14.0" -warnings-as-errors macos/CaseTransform.swift macos/CaseService.swift macos/main.swift \
+swiftc -target "$(uname -m)-apple-macosx14.0" -warnings-as-errors macos/CaseTransform.swift macos/LayoutCorrection.swift macos/CaseService.swift macos/main.swift \
     -o "$app/Contents/MacOS/AwfulCases"
 codesign --force --sign - "$app"
 codesign --verify --strict "$app"

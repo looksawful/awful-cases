@@ -15,7 +15,7 @@
 	<key>CFBundleShortVersionString</key>
 	<string>0.1.0</string>
 	<key>CFBundleVersion</key>
-	<string>1</string>
+	<string>2</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
 	<key>LSUIElement</key>
@@ -103,6 +103,29 @@
 			<string>Awful Cases</string>
 			<key>NSUserData</key>
 			<string>toggle</string>
+			<key>NSSendTypes</key>
+			<array>
+				<string>public.rtf</string>
+			</array>
+			<key>NSReturnTypes</key>
+			<array>
+				<string>public.rtf</string>
+			</array>
+			<key>NSRequiredContext</key>
+			<dict/>
+		</dict>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>default</key>
+				<string>Awful Cases: Correct Layout</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>convertCase</string>
+			<key>NSPortName</key>
+			<string>Awful Cases</string>
+			<key>NSUserData</key>
+			<string>layout</string>
 			<key>NSSendTypes</key>
 			<array>
 				<string>public.rtf</string>

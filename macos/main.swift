@@ -10,7 +10,10 @@ final class CasesApp: NSObject, NSApplicationDelegate {
     private var statusItem: NSStatusItem?
     private var window: NSWindow?
     private let editor = NSTextView(frame: .zero)
-    private let message = NSTextField(labelWithString: "Select text, then choose an action.")
+    private let message = NSTextField(labelWithString: "Select text, or use Option+Shift to correct the last word.")
+    private var layoutChord = LayoutChord()
+    private var eventMonitor: Any?
+    private var chordEnabled = true
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.servicesProvider = service
@@ -22,10 +25,55 @@ final class CasesApp: NSObject, NSApplicationDelegate {
         let open = NSMenuItem(title: "Open Awful Cases", action: #selector(openEditor), keyEquivalent: "")
         open.target = self
         menu.addItem(open)
+        let chord = NSMenuItem(title: "Layout: Option+Shift", action: #selector(changeLayoutChord(_:)), keyEquivalent: "")
+        chord.target = self
+        menu.addItem(chord)
         menu.addItem(.separator())
         menu.addItem(withTitle: "Quit Awful Cases", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
         item.menu = menu
         statusItem = item
+        eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]) { [weak self] event in
+            guard let self else { return event }
+            guard self.chordEnabled, self.window?.isKeyWindow == true,
+                  self.window?.firstResponder === self.editor else {
+                self.layoutChord.cancel()
+                return event
+            }
+            if event.type == .flagsChanged {
+                if self.layoutChord.flags(event.modifierFlags) { self.correctLayout() }
+            } else {
+                self.layoutChord.cancel()
+            }
+            return event
+        }
+    }
+
+    func applicationDidResignActive(_ notification: Notification) {
+        layoutChord.cancel()
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        if let eventMonitor { NSEvent.removeMonitor(eventMonitor) }
+    }
+
+    // Local shortcut choices; no system shortcut registration or settings changes.
+    @objc private func changeLayoutChord(_ item: NSMenuItem) {
+        layoutChord.cancel()
+        switch item.title {
+        case "Layout: Option+Shift":
+            layoutChord = LayoutChord(pair: [.command, .shift])
+            item.title = "Layout: Command+Shift"
+            message.stringValue = "Select text, or use Command+Shift to correct the last word."
+        case "Layout: Command+Shift":
+            chordEnabled = false
+            item.title = "Layout shortcut: Off"
+            message.stringValue = "Select text or use the EN ↔ RU button."
+        default:
+            chordEnabled = true
+            layoutChord = LayoutChord()
+            item.title = "Layout: Option+Shift"
+            message.stringValue = "Select text, or use Option+Shift to correct the last word."
+        }
     }
 
     @objc private func openEditor() {
@@ -36,12 +84,12 @@ final class CasesApp: NSObject, NSApplicationDelegate {
     }
 
     private func buildEditor() {
-        let panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 580, height: 320),
+        let panel = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 660, height: 320),
                              styleMask: [.titled, .closable, .resizable],
                              backing: .buffered, defer: false)
         panel.title = "Awful Cases"
         panel.isReleasedWhenClosed = false
-        panel.minSize = NSSize(width: 440, height: 220)
+        panel.minSize = NSSize(width: 560, height: 220)
 
         let scroll = NSScrollView()
         scroll.hasVerticalScroller = true
@@ -67,7 +115,9 @@ final class CasesApp: NSObject, NSApplicationDelegate {
             button.keyEquivalentModifierMask = [.command, .option, .shift]
             return button
         }
-        let toolbar = NSStackView(views: buttons)
+        let layoutButton = NSButton(title: "EN ↔ RU", target: self, action: #selector(correctLayout))
+        layoutButton.toolTip = "Correct selected text or last word"
+        let toolbar = NSStackView(views: buttons + [layoutButton])
         toolbar.orientation = .horizontal
         toolbar.distribution = .fillEqually
         let content = NSStackView(views: [toolbar, scroll, message])
@@ -92,7 +142,7 @@ final class CasesApp: NSObject, NSApplicationDelegate {
     }
 
     @objc private func convert(_ sender: NSButton) {
-        guard let storage = editor.textStorage, actions.indices.contains(sender.tag) else { return }
+        guard !editor.hasMarkedText(), let storage = editor.textStorage, actions.indices.contains(sender.tag) else { return }
         let range = editor.selectedRange()
         guard range.location <= storage.length, range.length > 0,
               range.length <= storage.length - range.location else {
@@ -108,15 +158,48 @@ final class CasesApp: NSObject, NSApplicationDelegate {
             message.stringValue = "Already in this case."
             return
         }
+        if replace(range, with: result, select: true) {
+            message.stringValue = "Converted: \(actions[sender.tag].1)"
+        }
+    }
+
+    @objc private func correctLayout() {
+        guard !editor.hasMarkedText(), let storage = editor.textStorage,
+              let map = LayoutCorrection.enabled() else {
+            message.stringValue = "Enable one supported English and Russian layout first."
+            return
+        }
+        let selection = editor.selectedRange()
+        let range = selection.length > 0 ? selection : layoutWordRange(in: storage.string, caret: selection.location)
+        guard let range, range.location <= storage.length, range.length > 0,
+              range.length <= storage.length - range.location else {
+            message.stringValue = "Select text or place the caret after the last word."
+            return
+        }
+        let original = storage.attributedSubstring(from: range)
+        guard let result = attributedLayout(original, using: map) else {
+            message.stringValue = "Ambiguous layout or unsupported formatting."
+            return
+        }
+        guard !result.string.utf8.elementsEqual(original.string.utf8) else { return }
+        if replace(range, with: result, select: selection.length > 0) {
+            let switched = map.switchInput(afterConverting: original.string)
+            message.stringValue = switched ? "Layout corrected." : "Text corrected; input source unchanged."
+        }
+    }
+
+    private func replace(_ range: NSRange, with result: NSAttributedString, select: Bool) -> Bool {
+        guard let storage = editor.textStorage else { return false }
         let expected = (storage.string as NSString).replacingCharacters(in: range, with: result.string)
         editor.insertText(result, replacementRange: range)
         guard storage.string.utf8.elementsEqual(expected.utf8) else {
             message.stringValue = "Unexpected result. No automatic retry."
-            return
+            return false
         }
-        editor.setSelectedRange(NSRange(location: range.location, length: result.length))
-        message.stringValue = "Converted: \(actions[sender.tag].1)"
+        editor.setSelectedRange(select ? NSRange(location: range.location, length: result.length)
+                                        : NSRange(location: range.location + result.length, length: 0))
         window?.makeFirstResponder(editor)
+        return true
     }
 }
 

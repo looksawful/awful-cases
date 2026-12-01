@@ -31,8 +31,10 @@ swiftc -warnings-as-errors macos/CaseTransform.swift macos/tests/main.swift -o "
 "$out/case-tests" tests/case-contract.json
 swiftc -warnings-as-errors macos/CaseTransform.swift macos/Selection.swift macos/AXSelection.swift macos/tests/selection/main.swift -o "$out/selection-tests"
 "$out/selection-tests"
-swiftc -warnings-as-errors macos/CaseTransform.swift macos/CaseService.swift macos/tests/actions/main.swift -o "$out/action-tests"
+swiftc -warnings-as-errors macos/CaseTransform.swift macos/LayoutCorrection.swift macos/CaseService.swift macos/tests/actions/main.swift -o "$out/action-tests"
 "$out/action-tests"
+swiftc -warnings-as-errors macos/CaseTransform.swift macos/LayoutCorrection.swift macos/CaseService.swift macos/tests/layout/main.swift -o "$out/layout-tests"
+"$out/layout-tests"
 if [ "${1-}" = "--hotkeys" ]; then
     swiftc -warnings-as-errors macos/CaseTransform.swift macos/Hotkeys.swift macos/tests/hotkeys/main.swift -o "$out/hotkey-tests"
     "$out/hotkey-tests"
