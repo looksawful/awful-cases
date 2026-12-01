@@ -1,4 +1,5 @@
 import AppKit
+import ApplicationServices
 
 private let actions: [(CaseAction, String, String)] = [
     (.upper, "UPPER", "w"), (.lower, "lower", "s"),
@@ -14,6 +15,16 @@ final class CasesApp: NSObject, NSApplicationDelegate {
     private var layoutChord = LayoutChord()
     private var eventMonitor: Any?
     private var chordEnabled = true
+    private lazy var external: ExternalShortcuts = ExternalShortcuts { [weak self] status in
+        self?.showExternalStatus(status)
+    }
+    private var recoveryItem: NSMenuItem?
+
+    private func showExternalStatus(_ status: String) {
+        message.stringValue = status
+        statusItem?.button?.toolTip = "Awful Cases: " + status
+        recoveryItem?.isHidden = !external.hasRecovery
+    }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         NSApp.servicesProvider = service
@@ -28,8 +39,18 @@ final class CasesApp: NSObject, NSApplicationDelegate {
         let chord = NSMenuItem(title: "Layout: Option+Shift", action: #selector(changeLayoutChord(_:)), keyEquivalent: "")
         chord.target = self
         menu.addItem(chord)
+        let global = NSMenuItem(title: "Enable Global Shortcuts", action: #selector(toggleGlobalShortcuts(_:)), keyEquivalent: "")
+        global.target = self
+        menu.addItem(global)
+        let recovery = NSMenuItem(title: "Restore Previous Clipboard", action: #selector(restoreClipboard), keyEquivalent: "")
+        recovery.target = self
+        recovery.isHidden = true
+        menu.addItem(recovery)
+        recoveryItem = recovery
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Quit Awful Cases", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "")
+        let quit = NSMenuItem(title: "Quit Awful Cases", action: #selector(quitApp), keyEquivalent: "")
+        quit.target = self
+        menu.addItem(quit)
         item.menu = menu
         statusItem = item
         eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]) { [weak self] event in
@@ -53,24 +74,63 @@ final class CasesApp: NSObject, NSApplicationDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        external.stop()
         if let eventMonitor { NSEvent.removeMonitor(eventMonitor) }
     }
 
-    // Local shortcut choices; no system shortcut registration or settings changes.
+    @objc private func toggleGlobalShortcuts(_ item: NSMenuItem) {
+        if external.isEnabled {
+            external.stop()
+            item.title = "Enable Global Shortcuts"
+            statusItem?.button?.toolTip = "Awful Cases: global shortcuts off"
+        } else if external.start() {
+            item.title = "Disable Global Shortcuts"
+            statusItem?.button?.toolTip = "Awful Cases: global shortcuts on"
+        } else {
+            let alert = NSAlert()
+            alert.messageText = "Global shortcuts unavailable"
+            alert.informativeText = "Allow Awful Cases in System Settings → Privacy & Security → Accessibility. Input Monitoring may also be required. Then enable global shortcuts again."
+            alert.addButton(withTitle: "OK")
+            alert.runModal()
+        }
+    }
+
+    @objc private func restoreClipboard() { external.restore() }
+
+    @objc private func quitApp() {
+        guard !external.busy else {
+            statusItem?.button?.toolTip = "Awful Cases: wait for current conversion"
+            return
+        }
+        if external.hasRecovery {
+            let alert = NSAlert()
+            alert.messageText = "Clipboard recovery is pending"
+            alert.informativeText = "Restore the previous clipboard from the Aa menu before quitting, or quit and discard the saved copy."
+            alert.addButton(withTitle: "Cancel")
+            alert.addButton(withTitle: "Quit")
+            guard alert.runModal() == .alertSecondButtonReturn else { return }
+        }
+        NSApp.terminate(nil)
+    }
+
+    // Local and global gestures use the same choice; no system settings changes.
     @objc private func changeLayoutChord(_ item: NSMenuItem) {
         layoutChord.cancel()
         switch item.title {
         case "Layout: Option+Shift":
             layoutChord = LayoutChord(pair: [.command, .shift])
+            external.setLayoutPair([.command, .shift])
             item.title = "Layout: Command+Shift"
             message.stringValue = "Select text, or use Command+Shift to correct the last word."
         case "Layout: Command+Shift":
             chordEnabled = false
+            external.setLayoutPair(nil)
             item.title = "Layout shortcut: Off"
             message.stringValue = "Select text or use the EN ↔ RU button."
         default:
             chordEnabled = true
             layoutChord = LayoutChord()
+            external.setLayoutPair([.option, .shift])
             item.title = "Layout: Option+Shift"
             message.stringValue = "Select text, or use Option+Shift to correct the last word."
         }
@@ -208,7 +268,11 @@ if CommandLine.arguments.contains("--self-check") {
     let expected = ["AB МИР", "ab мир", "Ab Мир", "Ab МИР"]
     let actual = actions.map { transformCase(source, $0.0) }
     guard actual == expected else { print("FAIL: case dispatch"); exit(1) }
-    print("Awful Cases: four actions linked")
+    guard clipboardTransform("ghbdtn", action: "layout")?.string == "привет" || LayoutCorrection.enabled() == nil else {
+        print("FAIL: layout dispatch"); exit(1)
+    }
+    print("Awful Cases: five action paths linked")
+    print("Accessibility authorized: \(AXIsProcessTrusted())")
     exit(0)
 }
 

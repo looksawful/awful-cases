@@ -37,8 +37,10 @@ func fixtureAttribute(_ element: AXUIElement, _ name: String) -> CFTypeRef? {
     return status == .success ? value : nil
 }
 
-func run() throws -> Int32 {
+@MainActor
+func run() async throws -> Int32 {
     let capabilityOnly = CommandLine.arguments.contains("--capability")
+    let clipboardLive = CommandLine.arguments.contains("--clipboard-live")
     guard AXIsProcessTrusted() else {
         print("BLOCKED: compiled test process lacks Accessibility permission")
         return 2
@@ -76,13 +78,35 @@ func run() throws -> Int32 {
                 }
             }
         }
-        Thread.sleep(forTimeInterval: 0.05)
+        try? await Task.sleep(nanoseconds: 50_000_000)
     }
     guard let field,
           (fixtureAttribute(field, kAXValueAttribute) as? String) == input,
           (fixtureAttribute(field, kAXSelectedTextAttribute) as? String) == "ПрИвЕт" else {
         print("BLOCKED: synthetic field not focused or selection unavailable; frontmost=\(frontmostSeen) focused=\(focusedSeen) identifier=\(identifierSeen)")
         return 2
+    }
+    if clipboardLive {
+        // Only the verified, foreground fixture PID/field is a permitted target.
+        let board = NSPasteboard.general
+        guard let before = ClipboardSnapshot.capture(board) else {
+            print("BLOCKED: clipboard cannot be safely snapshotted")
+            return 2
+        }
+        let controller = ClipboardActions()
+        let outcome = await controller.run("upper", expectedPID: pid)
+        let actual = fixtureAttribute(field, kAXValueAttribute) as? String
+        let restored = ClipboardSnapshot.capture(board) == before
+        print("Clipboard outcome: \(outcome); original clipboard restored=\(restored)")
+        if controller.hasRecovery {
+            // Stop the disposable recipient before explicitly recovering its clipboard.
+            if child.isRunning { child.terminate() }
+            child.waitUntilExit()
+            print("Recovery: \(controller.restorePrevious())")
+        }
+        guard outcome == "Converted", actual == expected, restored else { return 1 }
+        print("PASS: real cross-process copy/transform/paste")
+        return 0
     }
     var settable = DarwinBoolean(false)
     let status = AXUIElementIsAttributeSettable(field, kAXSelectedTextAttribute as CFString, &settable)
@@ -127,4 +151,7 @@ func run() throws -> Int32 {
     return 0
 }
 
-exit(try run())
+Task { @MainActor in
+    do { exit(try await run()) } catch { print("FAIL: \(error)"); exit(1) }
+}
+RunLoop.main.run()

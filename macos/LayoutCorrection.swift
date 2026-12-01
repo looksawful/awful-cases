@@ -113,7 +113,7 @@ struct LayoutCorrection {
     }
 }
 
-// Local-only modifier gesture. Never consume events or inspect typed characters.
+// Modifier gesture shared by local and global shortcut handlers. Never consume events or inspect typed characters.
 struct LayoutChord {
     private enum State { case idle, candidate, armed, blocked }
     private var state = State.idle

@@ -1,6 +1,6 @@
 # Known issues — macOS alpha
 
-Global shortcuts are not connected yet. External editor support is still being tested.
+Global shortcuts are opt-in. External editor support and physical shortcut delivery still need desktop testing.
 
 Things to watch for:
 
@@ -8,7 +8,7 @@ Things to watch for:
 - VS Code and Cursor can copy the whole line when nothing is selected.
 - Browser editors and large selections may need more time to process.
 - Layout correction may not handle mixed English/Russian text or punctuation as expected.
-- Undo, clipboard preservation and focus changes still need real-world testing.
+- Undo and clipboard restoration still need real-world testing. If a paste cannot be confirmed, use Restore Previous Clipboard in the Aa menu.
 - Terminals, read-only documents and password fields are not supported targets for now.
 
 These are limitations and potential issues, not all confirmed bugs.
