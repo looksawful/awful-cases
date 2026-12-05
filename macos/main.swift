@@ -1,5 +1,6 @@
 import AppKit
 import ApplicationServices
+import Carbon
 
 private let actions: [(CaseAction, String, String)] = [
     (.upper, "UPPER", "w"), (.lower, "lower", "s"),
@@ -12,9 +13,10 @@ final class CasesApp: NSObject, NSApplicationDelegate {
     private var window: NSWindow?
     private let editor = NSTextView(frame: .zero)
     private let message = NSTextField(labelWithString: "Select text, or use Option+Shift to correct the last word.")
-    private var layoutChord = LayoutChord()
+    private var localGesture = ShortcutGesture()
+    private var casePreset = CaseShortcutPreset.saved()
+    private var layoutChoice = UserDefaults.standard.string(forKey: "LayoutShortcutPreset") ?? "optionShift"
     private var eventMonitor: Any?
-    private var chordEnabled = true
     private lazy var external: ExternalShortcuts = ExternalShortcuts { [weak self] status in
         self?.showExternalStatus(status)
     }
@@ -36,9 +38,21 @@ final class CasesApp: NSObject, NSApplicationDelegate {
         let open = NSMenuItem(title: "Open Awful Cases", action: #selector(openEditor), keyEquivalent: "")
         open.target = self
         menu.addItem(open)
-        let chord = NSMenuItem(title: "Layout: Option+Shift", action: #selector(changeLayoutChord(_:)), keyEquivalent: "")
+        let shortcuts = NSMenuItem(title: "WASD Shortcuts", action: nil, keyEquivalent: "")
+        let shortcutMenu = NSMenu(title: "WASD Shortcuts")
+        for (index, preset) in CaseShortcutPreset.allCases.enumerated() {
+            let item = NSMenuItem(title: preset.title, action: #selector(changeCasePreset(_:)), keyEquivalent: "")
+            item.tag = index
+            item.target = self
+            item.state = preset == casePreset ? .on : .off
+            shortcutMenu.addItem(item)
+        }
+        shortcuts.submenu = shortcutMenu
+        menu.addItem(shortcuts)
+        let chord = NSMenuItem(title: layoutTitle, action: #selector(changeLayoutChord(_:)), keyEquivalent: "")
         chord.target = self
         menu.addItem(chord)
+        applyShortcuts()
         let global = NSMenuItem(title: "Enable Global Shortcuts", action: #selector(toggleGlobalShortcuts(_:)), keyEquivalent: "")
         global.target = self
         menu.addItem(global)
@@ -53,24 +67,30 @@ final class CasesApp: NSObject, NSApplicationDelegate {
         menu.addItem(quit)
         item.menu = menu
         statusItem = item
-        eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]) { [weak self] event in
+        eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown, .keyUp, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]) { [weak self] event in
             guard let self else { return event }
-            guard self.chordEnabled, self.window?.isKeyWindow == true,
-                  self.window?.firstResponder === self.editor else {
-                self.layoutChord.cancel()
+            guard self.window?.isKeyWindow == true, self.window?.firstResponder === self.editor else {
+                self.localGesture.reset()
                 return event
             }
-            if event.type == .flagsChanged {
-                if self.layoutChord.flags(event.modifierFlags) { self.correctLayout() }
-            } else {
-                self.layoutChord.cancel()
+            let isKey = event.type == .keyDown || event.type == .keyUp
+            let key = isKey ? event.keyCode : 0
+            let flags = event.modifierFlags.intersection([.command, .option, .shift, .control, .function])
+            let matchesCase = isKey && self.casePreset.modifiers == flags
+                && [kVK_ANSI_W, kVK_ANSI_S, kVK_ANSI_A, kVK_ANSI_D].contains(Int(key))
+            if let action = self.localGesture.event(event.type, key: key, flags: event.modifierFlags) {
+                if action == "layout" { self.correctLayout() }
+                else if let index = actions.firstIndex(where: { $0.0.rawValue == action }) {
+                    self.convertCase(index)
+                }
             }
-            return event
+            // Our own editor can consume its shortcuts; external events stay passive.
+            return matchesCase ? nil : event
         }
     }
 
     func applicationDidResignActive(_ notification: Notification) {
-        layoutChord.cancel()
+        localGesture.reset()
     }
 
     func applicationWillTerminate(_ notification: Notification) {
@@ -113,27 +133,50 @@ final class CasesApp: NSObject, NSApplicationDelegate {
         NSApp.terminate(nil)
     }
 
-    // Local and global gestures use the same choice; no system settings changes.
-    @objc private func changeLayoutChord(_ item: NSMenuItem) {
-        layoutChord.cancel()
-        switch item.title {
-        case "Layout: Option+Shift":
-            layoutChord = LayoutChord(pair: [.command, .shift])
-            external.setLayoutPair([.command, .shift])
-            item.title = "Layout: Command+Shift"
-            message.stringValue = "Select text, or use Command+Shift to correct the last word."
-        case "Layout: Command+Shift":
-            chordEnabled = false
-            external.setLayoutPair(nil)
-            item.title = "Layout shortcut: Off"
-            message.stringValue = "Select text or use the EN ↔ RU button."
-        default:
-            chordEnabled = true
-            layoutChord = LayoutChord()
-            external.setLayoutPair([.option, .shift])
-            item.title = "Layout: Option+Shift"
-            message.stringValue = "Select text, or use Option+Shift to correct the last word."
+    private var layoutPair: NSEvent.ModifierFlags? {
+        switch layoutChoice {
+        case "commandShift": return [.command, .shift]
+        case "off": return nil
+        default: return [.option, .shift]
         }
+    }
+
+    private var layoutTitle: String {
+        switch layoutChoice {
+        case "commandShift": return "Layout: Command+Shift"
+        case "off": return "Layout shortcut: Off"
+        default: return "Layout: Option+Shift"
+        }
+    }
+
+    private func applyShortcuts() {
+        localGesture.setCasePreset(casePreset)
+        localGesture.setLayoutPair(layoutPair)
+        external.setCasePreset(casePreset)
+        external.setLayoutPair(layoutPair)
+        message.stringValue = "WASD: " + casePreset.title + " · " + layoutTitle
+    }
+
+    @objc private func changeCasePreset(_ item: NSMenuItem) {
+        guard CaseShortcutPreset.allCases.indices.contains(item.tag) else { return }
+        guard !external.busy else { return }
+        casePreset = CaseShortcutPreset.allCases[item.tag]
+        UserDefaults.standard.set(casePreset.rawValue, forKey: "CaseShortcutPreset")
+        for sibling in item.menu?.items ?? [] {
+            sibling.state = sibling.tag == item.tag ? .on : .off
+        }
+        applyShortcuts()
+    }
+
+    @objc private func changeLayoutChord(_ item: NSMenuItem) {
+        switch layoutChoice {
+        case "optionShift": layoutChoice = "commandShift"
+        case "commandShift": layoutChoice = "off"
+        default: layoutChoice = "optionShift"
+        }
+        UserDefaults.standard.set(layoutChoice, forKey: "LayoutShortcutPreset")
+        item.title = layoutTitle
+        applyShortcuts()
     }
 
     @objc private func openEditor() {
@@ -171,8 +214,6 @@ final class CasesApp: NSObject, NSApplicationDelegate {
             let button = NSButton(title: binding.1, target: self, action: #selector(convert(_:)))
             button.tag = index
             button.bezelStyle = .rounded
-            button.keyEquivalent = binding.2
-            button.keyEquivalentModifierMask = [.command, .option, .shift]
             return button
         }
         let layoutButton = NSButton(title: "EN ↔ RU", target: self, action: #selector(correctLayout))
@@ -201,8 +242,10 @@ final class CasesApp: NSObject, NSApplicationDelegate {
         window = panel
     }
 
-    @objc private func convert(_ sender: NSButton) {
-        guard !editor.hasMarkedText(), let storage = editor.textStorage, actions.indices.contains(sender.tag) else { return }
+    @objc private func convert(_ sender: NSButton) { convertCase(sender.tag) }
+
+    private func convertCase(_ index: Int) {
+        guard !editor.hasMarkedText(), let storage = editor.textStorage, actions.indices.contains(index) else { return }
         let range = editor.selectedRange()
         guard range.location <= storage.length, range.length > 0,
               range.length <= storage.length - range.location else {
@@ -210,7 +253,7 @@ final class CasesApp: NSObject, NSApplicationDelegate {
             return
         }
         let original = storage.attributedSubstring(from: range)
-        guard let result = attributedCase(original, actions[sender.tag].0) else {
+        guard let result = attributedCase(original, actions[index].0) else {
             message.stringValue = "Cannot preserve formatting."
             return
         }
@@ -219,7 +262,7 @@ final class CasesApp: NSObject, NSApplicationDelegate {
             return
         }
         if replace(range, with: result, select: true) {
-            message.stringValue = "Converted: \(actions[sender.tag].1)"
+            message.stringValue = "Converted: \(actions[index].1)"
         }
     }
 

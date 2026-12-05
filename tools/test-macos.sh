@@ -15,7 +15,7 @@ cd "$(dirname "$0")/.."
 out=test-results/macos
 mkdir -p "$out"
 if [ "${1-}" = "--ax-live" ] || [ "${1-}" = "--ax-capability" ] || [ "${1-}" = "--clipboard-live" ]; then
-    swiftc -warnings-as-errors macos/CaseTransform.swift macos/Selection.swift macos/AXSelection.swift macos/LayoutCorrection.swift macos/CaseService.swift macos/ClipboardActions.swift macos/tests/ax/main.swift -o "$out/ax-tests"
+    swiftc -warnings-as-errors macos/CaseTransform.swift macos/Selection.swift macos/AXSelection.swift macos/LayoutCorrection.swift macos/CaseService.swift macos/RichHTML.swift macos/ClipboardActions.swift macos/tests/ax/main.swift -o "$out/ax-tests"
     if [ "$1" = "--ax-capability" ]; then
         "$out/ax-tests" --capability
     elif [ "$1" = "--clipboard-live" ]; then
@@ -38,7 +38,7 @@ swiftc -warnings-as-errors macos/CaseTransform.swift macos/LayoutCorrection.swif
 "$out/action-tests"
 swiftc -warnings-as-errors macos/CaseTransform.swift macos/LayoutCorrection.swift macos/CaseService.swift macos/tests/layout/main.swift -o "$out/layout-tests"
 "$out/layout-tests"
-swiftc -warnings-as-errors macos/CaseTransform.swift macos/LayoutCorrection.swift macos/CaseService.swift macos/Selection.swift macos/ClipboardActions.swift macos/tests/clipboard/main.swift -o "$out/clipboard-tests"
+swiftc -warnings-as-errors macos/CaseTransform.swift macos/LayoutCorrection.swift macos/CaseService.swift macos/Selection.swift macos/RichHTML.swift macos/ClipboardActions.swift macos/tests/clipboard/main.swift -o "$out/clipboard-tests"
 "$out/clipboard-tests"
 if [ "${1-}" = "--hotkeys" ]; then
     swiftc -warnings-as-errors macos/CaseTransform.swift macos/Hotkeys.swift macos/tests/hotkeys/main.swift -o "$out/hotkey-tests"

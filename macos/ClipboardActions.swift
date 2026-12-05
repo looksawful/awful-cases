@@ -51,18 +51,59 @@ func clipboardTransform(_ text: String, action: String) -> NSAttributedString? {
     return NSAttributedString(string: transformCase(text, action))
 }
 
+// One shared WASD chord. Never claim these presets are universally conflict-free.
+enum CaseShortcutPreset: String, CaseIterable {
+    case controlCommandShift, controlShift, functionControl, off
+
+    static let defaultPreset = CaseShortcutPreset.controlCommandShift
+
+    var title: String {
+        switch self {
+        case .controlCommandShift: return "Control + Command + Shift"
+        case .controlShift: return "Control + Shift (may conflict)"
+        case .functionControl: return "Fn + Control (experimental)"
+        case .off: return "Off"
+        }
+    }
+
+    var modifiers: NSEvent.ModifierFlags? {
+        switch self {
+        case .controlCommandShift: return [.control, .command, .shift]
+        case .controlShift: return [.control, .shift]
+        case .functionControl: return [.function, .control]
+        case .off: return nil
+        }
+    }
+
+    static func saved(_ defaults: UserDefaults = .standard) -> CaseShortcutPreset {
+        defaults.string(forKey: "CaseShortcutPreset").flatMap(Self.init(rawValue:)) ?? .defaultPreset
+    }
+}
+
 // A passive shortcut recognizer. Never examine event characters or retain a typing history.
 struct ShortcutGesture {
     private var layout = LayoutChord()
-    private var layoutEnabled = true
+    private var layoutPair: NSEvent.ModifierFlags? = [.option, .shift]
+    private var casePreset = CaseShortcutPreset.defaultPreset
     private var pending: (key: UInt16, action: String)?
     private var released = false
     private var blocked = false
 
     mutating func setLayoutPair(_ pair: NSEvent.ModifierFlags?) {
-        self = ShortcutGesture()
-        layoutEnabled = pair != nil
-        if let pair { layout = LayoutChord(pair: pair) }
+        layoutPair = pair
+        reset()
+    }
+
+    mutating func setCasePreset(_ preset: CaseShortcutPreset) {
+        casePreset = preset
+        reset()
+    }
+
+    mutating func reset() {
+        pending = nil
+        released = false
+        blocked = false
+        layout = LayoutChord(pair: layoutPair ?? [.option, .shift])
     }
 
     mutating func cancel() {
@@ -74,12 +115,12 @@ struct ShortcutGesture {
 
     mutating func event(_ type: NSEvent.EventType, key: UInt16, flags: NSEvent.ModifierFlags) -> String? {
         let held = flags.intersection([.command, .option, .shift, .control, .function])
-        let modifiers: NSEvent.ModifierFlags = [.command, .option, .shift]
+        let modifiers = casePreset.modifiers
         if type == .keyDown {
             layout.cancel()
             if let pending, pending.key == key, held == modifiers { return nil }
             if pending != nil { cancel(); return nil }
-            guard !blocked, held == modifiers else { cancel(); return nil }
+            guard !blocked, let modifiers, held == modifiers else { cancel(); return nil }
             let bindings: [UInt16: String] = [
                 UInt16(kVK_ANSI_W): "upper", UInt16(kVK_ANSI_S): "lower",
                 UInt16(kVK_ANSI_A): "title", UInt16(kVK_ANSI_D): "toggle"
@@ -94,7 +135,8 @@ struct ShortcutGesture {
             if pending?.key == key { released = true }
             else if pending != nil { cancel() }
         } else if type == .flagsChanged {
-            if !held.isSubset(of: modifiers) { cancel() }
+            // A layout gesture is independent of the WASD modifiers.
+            if pending != nil, let modifiers, !held.isSubset(of: modifiers) { cancel() }
         } else {
             cancel()
             return nil
@@ -103,14 +145,12 @@ struct ShortcutGesture {
         if held.isEmpty {
             if let pending {
                 if released {
-                    self.pending = nil
-                    released = false
-                    blocked = false
+                    reset()
                     return pending.action
                 }
                 return nil
             }
-            let fire = !blocked && layoutEnabled && layoutFire
+            let fire = !blocked && layoutPair != nil && layoutFire
             blocked = false
             return fire ? "layout" : nil
         }
@@ -188,6 +228,28 @@ private struct ClipboardTarget {
         return SelectionSnapshot(value: value, range: ns, text: text)
     }
 
+    func requiresRichPayload(_ range: NSRange) -> Bool {
+        guard isCurrent() else { return true }
+        // Rich editors must not fall back to plain text, even when AX does
+        // not expose the selected styles.
+        if let identifier = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier,
+           ["com.apple.Notes", "com.apple.iWork.Pages", "com.microsoft.Word"].contains(identifier) {
+            return true
+        }
+        var cfRange = CFRange(location: range.location, length: range.length)
+        guard let parameter = AXValueCreate(.cfRange, &cfRange) else { return true }
+        var raw: CFTypeRef?
+        guard AXUIElementCopyParameterizedAttributeValue(field,
+                  kAXAttributedStringForRangeParameterizedAttribute as CFString, parameter, &raw) == .success,
+              let styled = raw as? NSAttributedString, styled.length > 0 else { return false }
+        var runs = 0
+        styled.enumerateAttributes(in: NSRange(location: 0, length: styled.length)) { _, _, stop in
+            runs += 1
+            if runs > 1 { stop.pointee = true }
+        }
+        return runs > 1
+    }
+
     func select(_ range: NSRange) -> Bool {
         guard isCurrent() else { return false }
         var cfRange = CFRange(location: range.location, length: range.length)
@@ -210,16 +272,48 @@ struct PastePayload {
         guard board.pasteboardItems?.count == 1,
               let plain = clipboardTransform(original, action: action)?.string else { return nil }
         let item = NSPasteboardItem()
-        guard item.setString(plain, forType: .string) else { return nil }
-        guard !(board.types ?? []).contains(where: {
+        let types = board.types ?? []
+        let richTypes: Set<NSPasteboard.PasteboardType> = [.rtf, .html, .rtfd]
+        let textTypes: Set<NSPasteboard.PasteboardType> = [.string,
+            NSPasteboard.PasteboardType("public.utf16-plain-text"),
+            NSPasteboard.PasteboardType("public.utf16-external-plain-text"),
+            NSPasteboard.PasteboardType("public.utf8-plain-text"),
+            NSPasteboard.PasteboardType("NSStringPboardType"),
+            NSPasteboard.PasteboardType("CorePasteboardFlavorType 0x75743136")]
+        let hasRich = types.contains(where: richTypes.contains)
+        // Unknown/opaque clipboard representations are not silently flattened
+        // into plain text. Rich alternates are regenerated from supported data.
+        guard !types.contains(where: {
             let name = $0.rawValue.lowercased()
-            return name.contains("rtfd") || name.contains("filepromise")
-                || name.contains("file-url") || name == "public.png" || name == "public.tiff"
-        }) else { return nil }
-        if let rtf = board.data(forType: .rtf) {
-            guard let input = try? NSAttributedString(data: rtf, options: [.documentType: NSAttributedString.DocumentType.rtf],
+            return name.contains("filepromise") || name.contains("file-url")
+                || name.contains("image") || name == "public.png" || name == "public.tiff"
+                || name == "com.adobe.pdf" || name.contains("multiple-text-selection")
+        }),
+        hasRich || types.allSatisfy(textTypes.contains) else { return nil }
+
+        var htmlOutput: Data?
+        if types.contains(.html) {
+            guard let html = board.data(forType: .html),
+                  let converted = convertedHTML(html, original: original, expected: plain, action: action)
+            else { return nil }
+            htmlOutput = converted
+        }
+
+        // Keep every supported native rich representation, including RTFD
+        // without attachments. Validate its own exact attributed round trip.
+        for (type, documentType) in [
+            (NSPasteboard.PasteboardType.rtfd, NSAttributedString.DocumentType.rtfd),
+            (.rtf, .rtf)
+        ] where types.contains(type) {
+            guard let data = board.data(forType: type), data.count <= 8 * 1024 * 1024,
+                  let input = try? NSAttributedString(data: data, options: [.documentType: documentType],
                                                        documentAttributes: nil),
                   input.string.utf8.elementsEqual(original.utf8) else { return nil }
+            var hasAttachment = false
+            input.enumerateAttribute(.attachment, in: NSRange(location: 0, length: input.length)) { value, _, stop in
+                if value != nil { hasAttachment = true; stop.pointee = true }
+            }
+            guard !hasAttachment, !input.string.contains("\u{fffc}") else { return nil }
             let transformed: NSAttributedString?
             if action == "layout", let map = LayoutCorrection.enabled() {
                 transformed = attributedLayout(input, using: map)
@@ -227,20 +321,21 @@ struct PastePayload {
                 transformed = attributedCase(input, action)
             } else { transformed = nil }
             guard let transformed, transformed.string.utf8.elementsEqual(plain.utf8),
-                  let data = try? transformed.data(from: NSRange(location: 0, length: transformed.length),
-                                                   documentAttributes: [.documentType: NSAttributedString.DocumentType.rtf]),
-                  let decoded = try? NSAttributedString(data: data, options: [.documentType: NSAttributedString.DocumentType.rtf],
+                  let encoded = try? transformed.data(from: NSRange(location: 0, length: transformed.length),
+                                                   documentAttributes: [.documentType: documentType]),
+                  let decoded = try? NSAttributedString(data: encoded, options: [.documentType: documentType],
                                                          documentAttributes: nil),
                   decoded.isEqual(to: transformed),
-                  item.setData(data, forType: .rtf) else { return nil }
-        } else {
-            // Do not silently flatten HTML, RTFD or other known rich formats.
-            guard !(board.types ?? []).contains(where: {
-                let name = $0.rawValue.lowercased()
-                return name.contains("html") || name.contains("rtfd") || name.contains("richtext")
-                    || name.contains("image") || name.contains("file-url")
-            }) else { return nil }
+                  item.setData(encoded, forType: type) else { return nil }
+            if htmlOutput == nil {
+                htmlOutput = try? transformed.data(from: NSRange(location: 0, length: transformed.length),
+                                                   documentAttributes: [.documentType: NSAttributedString.DocumentType.html])
+            }
+            guard htmlOutput != nil else { return nil }
         }
+
+        if let htmlOutput, !item.setData(htmlOutput, forType: .html) { return nil }
+        guard item.setString(plain, forType: .string) else { return nil }
         return PastePayload(text: plain, item: item)
     }
 }
@@ -252,6 +347,7 @@ struct ClipboardEditContext {
     let isCurrent: () -> Bool
     let sendKey: (UInt16) -> Bool
     let switchLayout: (String) -> Void
+    var requiresRichPayload: (NSRange) -> Bool = { _ in false }
 }
 
 final class ClipboardActions {
@@ -302,7 +398,7 @@ final class ClipboardActions {
                                                if target.isCurrent(), let map = LayoutCorrection.enabled() {
                                                    _ = map.switchInput(afterConverting: text)
                                                }
-                                           })
+                                           }, requiresRichPayload: target.requiresRichPayload)
         return await execute(action, board: .general, context: context)
     }
 
@@ -360,6 +456,8 @@ final class ClipboardActions {
                   let payload = PastePayload.converted(board, original: selection.text, action: action),
                   payload.text.utf8.elementsEqual(expectedText.utf8),
                   board.changeCount == copyCount else { return "Selection or format unsupported" }
+            let rich = payload.item.types.contains(.rtf) || payload.item.types.contains(.rtfd) || payload.item.types.contains(.html)
+            guard rich || !context.requiresRichPayload(selection.range) else { return "Cannot preserve formatting" }
             let expected = (selection.value as NSString).replacingCharacters(in: selection.range, with: payload.text)
             guard !interrupted, sameSelection(context.read(), selection), board.changeCount == copyCount else { return "Context changed before paste" }
             board.clearContents()
@@ -412,6 +510,7 @@ final class ExternalShortcuts {
     private var activation: NSObjectProtocol?
     private var gesture = ShortcutGesture()
     private var layoutPair: NSEvent.ModifierFlags? = [.option, .shift]
+    private var casePreset = CaseShortcutPreset.saved()
     private var frontPID: pid_t?
     private var eventEpoch: UInt64 = 0
     private let status: (String) -> Void
@@ -428,8 +527,16 @@ final class ExternalShortcuts {
         actions.interrupt()
     }
 
+    func setCasePreset(_ preset: CaseShortcutPreset) {
+        casePreset = preset
+        eventEpoch &+= 1
+        gesture.setCasePreset(preset)
+        actions.interrupt()
+    }
+
     func start() -> Bool {
         guard monitor == nil, AXIsProcessTrusted() else { return monitor != nil }
+        gesture.setCasePreset(casePreset)
         gesture.setLayoutPair(layoutPair)
         frontPID = NSWorkspace.shared.frontmostApplication?.processIdentifier
         monitor = NSEvent.addGlobalMonitorForEvents(matching: [

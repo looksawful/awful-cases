@@ -83,6 +83,8 @@ The code is intentionally split at the side-effect boundary:
 - `tools/test.ps1`: local Windows test runner;
 - `tools/package.ps1`: canonical Windows x64 portable packager.
 
+macOS: for layout, clipboard, hotkeys, installation or desktop acceptance, read `docs/agents/macos-layout-correction.md`; use `macos/`, `tools/test-macos.sh` and `tools/build-macos.sh`.
+
 Keep transformation logic in the pure core when it does not require Windows state. Do not move GUI, clipboard, hotkey registration, or filesystem side effects into the core merely to reduce file count.
 
 ## Testing
