@@ -45,5 +45,15 @@ for (action, expected) in [(CaseAction.upper, "AB МИР"), (.lower, "ab мир"
     }
     print("PASS: RTF service \(action.rawValue)")
 }
-print("Actions: \(9 - failed)/9")
+for (action, expected) in [(CaseAction.upper, "AB МИР"), (.lower, "ab мир"), (.title, "Ab Мир"), (.toggle, "Ab МИР")] {
+    privateBoard.clearContents()
+    guard privateBoard.setString("aB мир", forType: .string) else { fatalError("fixture write") }
+    var error: NSString?
+    service.convertCase(privateBoard, userData: action.rawValue, error: &error)
+    if error != nil || privateBoard.string(forType: .string) != expected {
+        failed += 1
+        print("FAIL: plain-text service \(action.rawValue)")
+    }
+}
+print("Actions: \(13 - failed)/13")
 exit(failed == 0 ? 0 : 1)

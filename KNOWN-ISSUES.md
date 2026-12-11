@@ -1,6 +1,6 @@
 # Known issues — macOS alpha
 
-Global shortcuts are opt-in. Choose a WASD modifier preset in the Aa menu. No shortcut is guaranteed free in every app.
+Global shortcuts are opt-in. Enable them once in the Aa menu; the preference survives restart. The menu indicates when permission is pending and shows the last action result. Launch at Login is optional. Choose a WASD modifier preset in the Aa menu. No shortcut is guaranteed free in every app.
 
 Things to watch for:
 

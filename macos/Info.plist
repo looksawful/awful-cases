@@ -15,7 +15,7 @@
 	<key>CFBundleShortVersionString</key>
 	<string>0.1.0</string>
 	<key>CFBundleVersion</key>
-	<string>4</string>
+	<string>5</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
 	<key>LSUIElement</key>
@@ -37,10 +37,12 @@
 			<key>NSSendTypes</key>
 			<array>
 				<string>public.rtf</string>
+				<string>public.utf8-plain-text</string>
 			</array>
 			<key>NSReturnTypes</key>
 			<array>
 				<string>public.rtf</string>
+				<string>public.utf8-plain-text</string>
 			</array>
 			<key>NSRequiredContext</key>
 			<dict/>
@@ -60,10 +62,12 @@
 			<key>NSSendTypes</key>
 			<array>
 				<string>public.rtf</string>
+				<string>public.utf8-plain-text</string>
 			</array>
 			<key>NSReturnTypes</key>
 			<array>
 				<string>public.rtf</string>
+				<string>public.utf8-plain-text</string>
 			</array>
 			<key>NSRequiredContext</key>
 			<dict/>
@@ -83,10 +87,12 @@
 			<key>NSSendTypes</key>
 			<array>
 				<string>public.rtf</string>
+				<string>public.utf8-plain-text</string>
 			</array>
 			<key>NSReturnTypes</key>
 			<array>
 				<string>public.rtf</string>
+				<string>public.utf8-plain-text</string>
 			</array>
 			<key>NSRequiredContext</key>
 			<dict/>
@@ -106,10 +112,12 @@
 			<key>NSSendTypes</key>
 			<array>
 				<string>public.rtf</string>
+				<string>public.utf8-plain-text</string>
 			</array>
 			<key>NSReturnTypes</key>
 			<array>
 				<string>public.rtf</string>
+				<string>public.utf8-plain-text</string>
 			</array>
 			<key>NSRequiredContext</key>
 			<dict/>
@@ -129,10 +137,12 @@
 			<key>NSSendTypes</key>
 			<array>
 				<string>public.rtf</string>
+				<string>public.utf8-plain-text</string>
 			</array>
 			<key>NSReturnTypes</key>
 			<array>
 				<string>public.rtf</string>
+				<string>public.utf8-plain-text</string>
 			</array>
 			<key>NSRequiredContext</key>
 			<dict/>

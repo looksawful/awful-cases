@@ -40,6 +40,16 @@ for (name, input, expected) in [
 ] {
     check(clipboardTransform(input, action: name)?.string == expected, name)
 }
+// A user's global opt-in survives new controller instances; disabling clears it.
+let suite = "ru.looksawful.awfulcases.test." + UUID().uuidString
+let defaults = UserDefaults(suiteName: suite)!
+defer { defaults.removePersistentDomain(forName: suite) }
+let preferences = GlobalShortcutPreference(defaults: defaults)
+check(!preferences.enabled, "global shortcuts initially opt-in")
+preferences.enabled = true
+check(GlobalShortcutPreference(defaults: defaults).enabled, "enabled setting survives restart")
+preferences.enabled = false
+check(!GlobalShortcutPreference(defaults: defaults).enabled, "disable survives restart")
 var gesture = ShortcutGesture()
 let mods: NSEvent.ModifierFlags = [.control,.command,.shift]
 check(gesture.event(.keyDown, key: UInt16(kVK_ANSI_W), flags: mods) == nil, "arm upper")

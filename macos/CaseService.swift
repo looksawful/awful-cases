@@ -1,5 +1,12 @@
 import AppKit
 
+let plainTextTypes: Set<NSPasteboard.PasteboardType> = [.string,
+    NSPasteboard.PasteboardType("public.utf16-plain-text"),
+    NSPasteboard.PasteboardType("public.utf16-external-plain-text"),
+    NSPasteboard.PasteboardType("public.utf8-plain-text"),
+    NSPasteboard.PasteboardType("NSStringPboardType"),
+    NSPasteboard.PasteboardType("CorePasteboardFlavorType 0x75743136")]
+
 // Preserve style runs, and reject transformations that cannot be mapped
 // exactly to the existing formatting (including contextual Unicode changes).
 func attributedCase(_ input: NSAttributedString, _ action: CaseAction) -> NSAttributedString? {
@@ -62,15 +69,39 @@ func attributedLayout(_ input: NSAttributedString, using map: LayoutCorrection) 
     return output.string.utf8.elementsEqual(converted.utf8) ? output : nil
 }
 
+// Shared plain-text transformation for Services and the guarded clipboard route.
+func transformText(_ text: String, action: String) -> String? {
+    if action == "layout" { return LayoutCorrection.enabled()?.convert(text) }
+    guard let action = CaseAction(rawValue: action) else { return nil }
+    return transformCase(text, action)
+}
+
 // Native Services supply a dedicated pasteboard. Never touch the general clipboard.
-// The first external route requires RTF so a plain-text fallback cannot strip styling.
+// Prefer RTF when offered; accept plain text only when no rich/opaque data is present.
 final class CaseService: NSObject {
     @objc(convertCase:userData:error:)
     func convertCase(_ board: NSPasteboard, userData: String?, error: AutoreleasingUnsafeMutablePointer<NSString?>) {
         guard board.name != NSPasteboard.general.name,
               let userData,
-              let data = board.data(forType: .rtf),
-              board.pasteboardItems?.count == 1,
+              board.pasteboardItems?.count == 1 else {
+            error.pointee = "Select supported text." as NSString
+            return
+        }
+        if !((board.types ?? []).contains(.rtf)) {
+            guard (board.types ?? []).allSatisfy(plainTextTypes.contains),
+                  let text = board.string(forType: .string), !text.isEmpty,
+                  let result = transformText(text, action: userData) else {
+                error.pointee = "Cannot safely convert the selected text." as NSString
+                return
+            }
+            if result.utf8.elementsEqual(text.utf8) { return }
+            board.clearContents()
+            if !board.setString(result, forType: .string) {
+                error.pointee = "Could not return converted text." as NSString
+            }
+            return
+        }
+        guard let data = board.data(forType: .rtf),
               let input = try? NSAttributedString(data: data, options: [.documentType: NSAttributedString.DocumentType.rtf],
                                                   documentAttributes: nil),
               input.length > 0 else {

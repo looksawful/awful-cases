@@ -44,11 +44,7 @@ struct ClipboardSnapshot: Equatable {
 }
 
 func clipboardTransform(_ text: String, action: String) -> NSAttributedString? {
-    if action == "layout", let map = LayoutCorrection.enabled(), let converted = map.convert(text) {
-        return NSAttributedString(string: converted)
-    }
-    guard let action = CaseAction(rawValue: action) else { return nil }
-    return NSAttributedString(string: transformCase(text, action))
+    transformText(text, action: action).map { NSAttributedString(string: $0) }
 }
 
 // One shared WASD chord. Never claim these presets are universally conflict-free.
@@ -274,12 +270,6 @@ struct PastePayload {
         let item = NSPasteboardItem()
         let types = board.types ?? []
         let richTypes: Set<NSPasteboard.PasteboardType> = [.rtf, .html, .rtfd]
-        let textTypes: Set<NSPasteboard.PasteboardType> = [.string,
-            NSPasteboard.PasteboardType("public.utf16-plain-text"),
-            NSPasteboard.PasteboardType("public.utf16-external-plain-text"),
-            NSPasteboard.PasteboardType("public.utf8-plain-text"),
-            NSPasteboard.PasteboardType("NSStringPboardType"),
-            NSPasteboard.PasteboardType("CorePasteboardFlavorType 0x75743136")]
         let hasRich = types.contains(where: richTypes.contains)
         // Unknown/opaque clipboard representations are not silently flattened
         // into plain text. Rich alternates are regenerated from supported data.
@@ -289,7 +279,7 @@ struct PastePayload {
                 || name.contains("image") || name == "public.png" || name == "public.tiff"
                 || name == "com.adobe.pdf" || name.contains("multiple-text-selection")
         }),
-        hasRich || types.allSatisfy(textTypes.contains) else { return nil }
+        hasRich || types.allSatisfy(plainTextTypes.contains) else { return nil }
 
         var htmlOutput: Data?
         if types.contains(.html) {
@@ -499,6 +489,15 @@ final class ClipboardActions {
             return result + "; clipboard restore failed"
         }
         return result
+    }
+}
+
+// Keep the user's opt-in across launches, separately from current permission/monitor state.
+struct GlobalShortcutPreference {
+    var defaults: UserDefaults = .standard
+    var enabled: Bool {
+        get { defaults.bool(forKey: "GlobalShortcutsEnabled") }
+        nonmutating set { defaults.set(newValue, forKey: "GlobalShortcutsEnabled") }
     }
 }
 

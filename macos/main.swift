@@ -1,13 +1,14 @@
 import AppKit
 import ApplicationServices
 import Carbon
+import ServiceManagement
 
 private let actions: [(CaseAction, String, String)] = [
     (.upper, "UPPER", "w"), (.lower, "lower", "s"),
     (.title, "Title Case", "a"), (.toggle, "tOGGLE", "d")
 ]
 
-final class CasesApp: NSObject, NSApplicationDelegate {
+final class CasesApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let service = CaseService()
     private var statusItem: NSStatusItem?
     private var window: NSWindow?
@@ -21,9 +22,14 @@ final class CasesApp: NSObject, NSApplicationDelegate {
         self?.showExternalStatus(status)
     }
     private var recoveryItem: NSMenuItem?
+    private let globalPreference = GlobalShortcutPreference()
+    private var globalItem: NSMenuItem?
+    private var statusMenuItem: NSMenuItem?
+    private var loginItem: NSMenuItem?
 
     private func showExternalStatus(_ status: String) {
         message.stringValue = status
+        statusMenuItem?.title = status
         statusItem?.button?.toolTip = "Awful Cases: " + status
         recoveryItem?.isHidden = !external.hasRecovery
     }
@@ -35,6 +41,12 @@ final class CasesApp: NSObject, NSApplicationDelegate {
         item.button?.title = "Aa"
         item.button?.toolTip = "Awful Cases"
         let menu = NSMenu()
+        menu.delegate = self
+        let status = NSMenuItem(title: "Global shortcuts off", action: nil, keyEquivalent: "")
+        status.isEnabled = false
+        statusMenuItem = status
+        menu.addItem(status)
+        menu.addItem(.separator())
         let open = NSMenuItem(title: "Open Awful Cases", action: #selector(openEditor), keyEquivalent: "")
         open.target = self
         menu.addItem(open)
@@ -55,7 +67,12 @@ final class CasesApp: NSObject, NSApplicationDelegate {
         applyShortcuts()
         let global = NSMenuItem(title: "Enable Global Shortcuts", action: #selector(toggleGlobalShortcuts(_:)), keyEquivalent: "")
         global.target = self
+        globalItem = global
         menu.addItem(global)
+        let login = NSMenuItem(title: "Launch at Login", action: #selector(toggleLogin), keyEquivalent: "")
+        login.target = self
+        loginItem = login
+        menu.addItem(login)
         let recovery = NSMenuItem(title: "Restore Previous Clipboard", action: #selector(restoreClipboard), keyEquivalent: "")
         recovery.target = self
         recovery.isHidden = true
@@ -67,6 +84,12 @@ final class CasesApp: NSObject, NSApplicationDelegate {
         menu.addItem(quit)
         item.menu = menu
         statusItem = item
+        refreshGlobalShortcuts()
+        refreshLoginItem()
+        if !UserDefaults.standard.bool(forKey: "HasLaunched") {
+            UserDefaults.standard.set(true, forKey: "HasLaunched")
+            openEditor()
+        }
         eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown, .keyUp, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]) { [weak self] event in
             guard let self else { return event }
             guard self.window?.isKeyWindow == true, self.window?.firstResponder === self.editor else {
@@ -98,20 +121,57 @@ final class CasesApp: NSObject, NSApplicationDelegate {
         if let eventMonitor { NSEvent.removeMonitor(eventMonitor) }
     }
 
-    @objc private func toggleGlobalShortcuts(_ item: NSMenuItem) {
-        if external.isEnabled {
-            external.stop()
-            item.title = "Enable Global Shortcuts"
-            statusItem?.button?.toolTip = "Awful Cases: global shortcuts off"
-        } else if external.start() {
-            item.title = "Disable Global Shortcuts"
-            statusItem?.button?.toolTip = "Awful Cases: global shortcuts on"
+    private func refreshGlobalShortcuts() {
+        if !globalPreference.enabled {
+            if external.isEnabled { external.stop() }
+            globalItem?.title = "Enable Global Shortcuts"
+            globalItem?.state = .off
+            showExternalStatus("Global shortcuts off")
         } else {
-            let alert = NSAlert()
-            alert.messageText = "Global shortcuts unavailable"
-            alert.informativeText = "Allow Awful Cases in System Settings → Privacy & Security → Accessibility. Input Monitoring may also be required. Then enable global shortcuts again."
-            alert.addButton(withTitle: "OK")
-            alert.runModal()
+            let running = external.isEnabled || external.start()
+            globalItem?.title = "Disable Global Shortcuts"
+            globalItem?.state = running ? .on : .mixed
+            showExternalStatus(running ? "Global shortcuts on" :
+                "Global shortcuts pending: Accessibility required")
+        }
+    }
+
+    func menuWillOpen(_ menu: NSMenu) {
+        refreshLoginItem()
+        if globalPreference.enabled && !external.isEnabled { refreshGlobalShortcuts() }
+    }
+
+    @objc private func toggleGlobalShortcuts(_ item: NSMenuItem) {
+        globalPreference.enabled.toggle()
+        refreshGlobalShortcuts()
+        guard globalPreference.enabled, !external.isEnabled else { return }
+        // Ask for permission only following this explicit user action.
+        let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
+        _ = AXIsProcessTrustedWithOptions(options)
+        let alert = NSAlert()
+        alert.messageText = "Accessibility permission required"
+        alert.informativeText = "Allow Awful Cases in System Settings → Privacy & Security → Accessibility. Open the Aa menu again after granting access; the enabled setting is saved."
+        alert.addButton(withTitle: "OK")
+        alert.runModal()
+    }
+
+    private func refreshLoginItem() {
+        let status = SMAppService.mainApp.status
+        loginItem?.state = status == .enabled ? .on : (status == .requiresApproval ? .mixed : .off)
+    }
+
+    @objc private func toggleLogin() {
+        let login = SMAppService.mainApp
+        do {
+            if login.status == .enabled { try login.unregister() }
+            else if login.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
+            else {
+                try login.register()
+                if login.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
+            }
+            refreshLoginItem()
+        } catch {
+            showExternalStatus("Launch at login: " + error.localizedDescription)
         }
     }
 
