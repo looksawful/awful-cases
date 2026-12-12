@@ -26,6 +26,8 @@ final class CasesApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var globalItem: NSMenuItem?
     private var statusMenuItem: NSMenuItem?
     private var loginItem: NSMenuItem?
+    private var permissionTimer: Timer?
+    private var globalButton: NSButton?
 
     private func showExternalStatus(_ status: String) {
         message.stringValue = status
@@ -65,10 +67,13 @@ final class CasesApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         chord.target = self
         menu.addItem(chord)
         applyShortcuts()
-        let global = NSMenuItem(title: "Enable Global Shortcuts", action: #selector(toggleGlobalShortcuts(_:)), keyEquivalent: "")
+        let global = NSMenuItem(title: "Enable Global Shortcuts", action: #selector(toggleGlobalShortcuts), keyEquivalent: "")
         global.target = self
         globalItem = global
         menu.addItem(global)
+        let permission = NSMenuItem(title: "Accessibility Settings…", action: #selector(openAccessibilitySettings), keyEquivalent: "")
+        permission.target = self
+        menu.addItem(permission)
         let login = NSMenuItem(title: "Launch at Login", action: #selector(toggleLogin), keyEquivalent: "")
         login.target = self
         loginItem = login
@@ -86,9 +91,10 @@ final class CasesApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         statusItem = item
         refreshGlobalShortcuts()
         refreshLoginItem()
-        if !UserDefaults.standard.bool(forKey: "HasLaunched") {
-            UserDefaults.standard.set(true, forKey: "HasLaunched")
-            openEditor()
+        permissionTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+            guard let self, self.globalPreference.enabled,
+                  self.external.isEnabled != AXIsProcessTrusted() else { return }
+            self.refreshGlobalShortcuts()
         }
         eventMonitor = NSEvent.addLocalMonitorForEvents(matching: [.flagsChanged, .keyDown, .keyUp, .leftMouseDown, .rightMouseDown, .otherMouseDown, .scrollWheel]) { [weak self] event in
             guard let self else { return event }
@@ -117,42 +123,70 @@ final class CasesApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        permissionTimer?.invalidate()
         external.stop()
         if let eventMonitor { NSEvent.removeMonitor(eventMonitor) }
     }
 
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows: Bool) -> Bool {
+        if globalPreference.enabled && (!external.isEnabled || !AXIsProcessTrusted()) { refreshGlobalShortcuts() }
+        return false
+    }
+
     private func refreshGlobalShortcuts() {
-        if !globalPreference.enabled {
-            if external.isEnabled { external.stop() }
-            globalItem?.title = "Enable Global Shortcuts"
-            globalItem?.state = .off
-            showExternalStatus("Global shortcuts off")
+        let trusted = AXIsProcessTrusted()
+        if external.isEnabled && (!globalPreference.enabled || !trusted) { external.stop() }
+        let running = globalPreference.enabled && (external.isEnabled || external.start())
+        globalItem?.title = globalPreference.enabled ? "Disable Global Shortcuts" : "Enable Global Shortcuts"
+        globalItem?.state = running ? .on : (globalPreference.enabled ? .mixed : .off)
+        globalButton?.title = running ? "Disable in Other Apps" :
+            (globalPreference.enabled && !trusted ? "Open Accessibility Settings…" : "Enable in Other Apps")
+        if running {
+            showExternalStatus("Global shortcuts on")
+        } else if globalPreference.enabled {
+            showExternalStatus(trusted ? "Global shortcuts could not start" : "Accessibility permission required")
         } else {
-            let running = external.isEnabled || external.start()
-            globalItem?.title = "Disable Global Shortcuts"
-            globalItem?.state = running ? .on : .mixed
-            showExternalStatus(running ? "Global shortcuts on" :
-                "Global shortcuts pending: Accessibility required")
+            showExternalStatus("Global shortcuts off")
         }
     }
 
     func menuWillOpen(_ menu: NSMenu) {
         refreshLoginItem()
-        if globalPreference.enabled && !external.isEnabled { refreshGlobalShortcuts() }
+        if globalPreference.enabled && (!external.isEnabled || !AXIsProcessTrusted()) { refreshGlobalShortcuts() }
     }
 
-    @objc private func toggleGlobalShortcuts(_ item: NSMenuItem) {
+    func applicationDidBecomeActive(_ notification: Notification) {
+        if globalPreference.enabled && (!external.isEnabled || !AXIsProcessTrusted()) { refreshGlobalShortcuts() }
+    }
+
+    @objc private func toggleGlobalShortcuts() {
         globalPreference.enabled.toggle()
         refreshGlobalShortcuts()
-        guard globalPreference.enabled, !external.isEnabled else { return }
-        // Ask for permission only following this explicit user action.
+        if globalPreference.enabled && !AXIsProcessTrusted() { requestAccessibility() }
+    }
+
+    @objc private func setupOtherApps() {
+        if globalPreference.enabled && !AXIsProcessTrusted() {
+            requestAccessibility()
+        } else if globalPreference.enabled && !external.isEnabled {
+            refreshGlobalShortcuts()
+        } else {
+            toggleGlobalShortcuts()
+        }
+    }
+
+    @objc private func openAccessibilitySettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    private func requestAccessibility() {
+        // Only a user action asks macOS to open the permission flow.
         let options = [kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String: true] as CFDictionary
         _ = AXIsProcessTrustedWithOptions(options)
-        let alert = NSAlert()
-        alert.messageText = "Accessibility permission required"
-        alert.informativeText = "Allow Awful Cases in System Settings → Privacy & Security → Accessibility. Open the Aa menu again after granting access; the enabled setting is saved."
-        alert.addButton(withTitle: "OK")
-        alert.runModal()
+        openAccessibilitySettings()
+        message.stringValue = "Allow Awful Cases in System Settings → Privacy & Security → Accessibility."
     }
 
     private func refreshLoginItem() {
@@ -240,7 +274,10 @@ final class CasesApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func openEditor() {
-        if window == nil { buildEditor() }
+        if window == nil {
+            buildEditor()
+            refreshGlobalShortcuts()
+        }
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate()
         window?.makeFirstResponder(editor)
@@ -281,7 +318,10 @@ final class CasesApp: NSObject, NSApplicationDelegate, NSMenuDelegate {
         let toolbar = NSStackView(views: buttons + [layoutButton])
         toolbar.orientation = .horizontal
         toolbar.distribution = .fillEqually
-        let content = NSStackView(views: [toolbar, scroll, message])
+        let externalButton = NSButton(title: "Enable in Other Apps", target: self, action: #selector(setupOtherApps))
+        externalButton.bezelStyle = .rounded
+        globalButton = externalButton
+        let content = NSStackView(views: [toolbar, scroll, externalButton, message])
         content.orientation = .vertical
         content.alignment = .leading
         content.spacing = 12
